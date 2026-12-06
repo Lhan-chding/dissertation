@@ -39,3 +39,11 @@ The parallel route uses seven waves. Each wave evaluates the same arm and step f
 - `satdose_audit_parallel_main.py` verifies all fourteen completed allocations, the checkpoint and source bindings, original raw captures, native scores and all 13,760 request IDs in frozen order. The supervisor records success only after verifying the downloaded audit receipt and its bundle. A complete downloaded stream can be checked locally with `--verify-download --output-dir DIR --release-sha256 SHA`.
 
 The staged parallel code lives in the project’s `prepared_data_v1/external_parallel_main_v1` directory. Its deployment receipt and independent byte check also cover the original 84 training files and four original MAIN files. The running 11032/T1 training job uses its own existing monitor and independent continuation auditor.
+
+### MAIN recovery for Slurm job 1771182
+
+The 11032/T1 step-16 job committed 86 of its 256 frozen requests. Request 87 has a start record and unknown output. Requests 88–256 have no start record. Keep the original slot and scheduler evidence intact. The 11031/T1 step-16 result comes from peer job 1771181.
+
+Stage the recovery programs under `prepared_data_v1/execution_releases/main_recovery_1771182_v1`. The submission entry point `satdose_submit_main_recovery_1771182.py --prepare` binds the incident and the explicit decision on request 87. When a same-ID replay is approved, the GPU controller reads the original 86 responses and runs the remaining requests in a separate directory. Its receipt links the replay to the interrupted attempt so the original unknown cost remains visible.
+
+Use the recovery watcher with the actual recovery job ID and the original release, incident and authorization digests. It checks the split endpoint against the frozen request list. A passing independent endpoint audit permits the two T1 step-24 jobs. Each requests two PRO6000 GPUs under the teacher QoS. The final audit covers all fourteen endpoints.
