@@ -39,6 +39,22 @@ class PrefixTests(unittest.TestCase):
             retry_interrupted_request=True,
         )
 
+    def test_model_endpoint_matches_original_binding_including_experiment(self):
+        selection = dict(experiment_id="SR-SATDOSE-1-20261112", **r.SELECTION, scope="MAIN")
+        identity = r.model_endpoint(selection, "policy", "reference")
+        self.assertEqual(
+            identity,
+            dict(
+                experiment_id="SR-SATDOSE-1-20261112",
+                start_seed=11032,
+                arm="T1",
+                step=16,
+                policy_sha256="policy",
+                reference_sha256="reference",
+            ),
+        )
+        self.assertEqual(selection["scope"], "MAIN")
+
     def test_original_prefix_then_only_named_retry_and_remaining_frozen_order(self):
         original = copy.deepcopy(self.entries)
         ids = r.verify_prefix(self.manifest, self.entries, self.auth)

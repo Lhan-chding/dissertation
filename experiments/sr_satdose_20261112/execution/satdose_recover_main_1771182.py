@@ -170,6 +170,13 @@ def check_scheduler():
     )
 
 
+def model_endpoint(selection, policy_sha, reference_sha):
+    # Native evaluation identities include the experiment ID. Scope selects the request set.
+    return {k: v for k, v in selection.items() if k != "scope"} | dict(
+        policy_sha256=policy_sha, reference_sha256=reference_sha
+    )
+
+
 def prepare(admission_path, sha):
     p, m, release, terminal, coverage, admission = bootstrap(admission_path, sha)
     m._hold_free()
@@ -324,15 +331,9 @@ def prepare(admission_path, sha):
     with p.file_mutex(m.bound(admission["release"])):
         require(store.inspect_committed(16, commit["sha256"]) == marker, "Checkpoint differs")
     checkpoint = dict(commit=commit, state=m.ref(store.path / "step-016/state.pt"))
-    endpoint = dict(
-        SELECTION,
-        policy_sha256=marker["policy_sha256"],
-        reference_sha256=source["reference_sha256"],
-    )
-    require(
-        checkpoint == binding["checkpoint"] and endpoint == binding["endpoint"],
-        "Wrong original endpoint",
-    )
+    endpoint = model_endpoint(selection, marker["policy_sha256"], source["reference_sha256"])
+    require(checkpoint == binding["checkpoint"], "Wrong original checkpoint")
+    require(endpoint == binding["endpoint"], "Wrong original endpoint")
     modules = dict(
         evaluation_runtime=m.runtime,
         evaluation_loader=m.runtime.loader,
