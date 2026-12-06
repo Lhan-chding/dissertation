@@ -53,6 +53,32 @@ class SingleLaneSubmissionTests(unittest.TestCase):
         self.assertEqual(operator.submit(self.m, self.ref), dict(status="RELEASED", job_id=71))
         self.m.run.assert_not_called()
 
+    def test_two_unmaterialized_array_elements_count_separately(self):
+        m = self.m
+        m.USER = "test"
+        m.tres.side_effect = lambda text: dict(v.split("=") for v in text.split(","))
+        elem = (
+            "JobId=41 ArrayJobId=41 ArrayTaskId={} QOS="
+            + m.QOS
+            + " UserId=test(7) JobState=PENDING Reason=DependencyNeverSatisfied"
+            " Priority=100 ReqTRES=gres/gpu=1,gres/gpu:pro6000=1 AllocTRES=(null)"
+        )
+
+        def observations(index):
+            return [
+                m.QOS + "|gres/gpu:pro6000=8|5",
+                "41_0|test|PENDING\n41_1|test|PENDING",
+                elem.format(0),
+                elem.format(index),
+            ]
+
+        m.observed.side_effect = observations(1)
+        c = operator.array_aware_capacity(m)
+        self.assertEqual((c["free_slots"], c["gpu_headroom"]), (3, 6))
+        m.observed.side_effect = observations(0)
+        with self.assertRaisesRegex(ValueError, "Wrong array element"):
+            operator.array_aware_capacity(m)
+
     def test_unknown_draw_requires_specific_decision(self):
         self.m.ref.side_effect = [
             {"sha256": operator.ORIGINAL_SHA},

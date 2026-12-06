@@ -144,6 +144,103 @@ def verified_job_ids(m):
     return {int(row[0]) for row in rows}
 
 
+def array_aware_capacity(m):
+    """Count expanded array elements including unmaterialized pending elements."""
+    qos_line = m.observed(
+        [
+            "sacctmgr",
+            "-nP",
+            "show",
+            "qos",
+            "where",
+            "name=" + m.QOS,
+            "format=Name%80,GrpTRES%256,MaxSubmitPU",
+        ]
+    ).strip()
+    name, limits, submit_limit = qos_line.split("|")
+    require(name == m.QOS and submit_limit.isdigit(), "Unknown teacher QoS limit")
+    gpu_limit = int(m.tres(limits)["gres/gpu:pro6000"])
+    queue = m.observed(["squeue", "-r", "-h", "--qos=" + name, "-o", "%i|%u|%T"])
+    seen = set()
+    slots = used = pending = held = 0
+    for line in queue.splitlines():
+        task, user, state = line.split("|")
+        require(
+            re.fullmatch(r"[1-9][0-9]*(?:_[0-9]+)?", task) and task not in seen,
+            "Unknown or duplicate queue element",
+        )
+        seen.add(task)
+        if "_" in task:
+            parent, index = task.split("_")
+            record = m.observed(["scontrol", "show", "job", "--oneliner", task])
+            require(len(record.strip().splitlines()) == 1, "Expected one array element")
+            fields = {}
+            for key in (
+                "ArrayJobId",
+                "ArrayTaskId",
+                "QOS",
+                "UserId",
+                "JobState",
+                "Reason",
+                "Priority",
+                "ReqTRES",
+                "AllocTRES",
+            ):
+                (value,) = re.findall(r"(?:^|\s)" + key + r"=(\S+)", record)
+                fields[key] = value
+            require(
+                fields["ArrayJobId"] == parent and fields["ArrayTaskId"] == index,
+                "Wrong array element",
+            )
+        else:
+            fields = m.fields_for(task)
+        require(
+            fields["QOS"] == name
+            and fields["UserId"].startswith(user + "(")
+            and fields["JobState"] == state,
+            "Queue changed during observation",
+        )
+        slots += int(user == m.USER)
+        if state == "PENDING" and (fields["Reason"], fields["Priority"]) == ("JobHeldUser", "0"):
+            held += 1
+            continue
+        require(
+            state in {"RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "PENDING"},
+            "Unknown allocation state",
+        )
+        res = m.tres(fields["ReqTRES" if state == "PENDING" else "AllocTRES"])
+        typed = sum(int(v) for k, v in res.items() if k.startswith("gres/gpu:"))
+        count = int(res.get("gres/gpu:pro6000", "0")) + max(
+            0, int(res.get("gres/gpu", "0")) - typed
+        )
+        if state == "PENDING":
+            pending += count
+        else:
+            used += count
+    return dict(
+        qos=name,
+        gpu_limit=gpu_limit,
+        running_gpu=used,
+        runnable_gpu=pending,
+        gpu_headroom=gpu_limit - used - pending,
+        submitted_jobs=slots,
+        held_jobs=held,
+        submission_limit=int(submit_limit),
+        free_slots=int(submit_limit) - slots,
+        observed_at_utc=m.now(),
+    )
+
+
+def recovery_capacity(m):
+    observed = m.capacity()
+    if observed.get("detail") == "Unresolved or duplicate queue job":
+        try:
+            return array_aware_capacity(m)
+        except (KeyError, OSError, ValueError) as exc:
+            return dict(observed, detail=str(exc))
+    return observed
+
+
 def submit(m, aref):
     intent = BASE / "SUBMIT_INTENT.json"
     admitted = BASE / "RELEASE.json"
@@ -179,7 +276,7 @@ def submit(m, aref):
         return {"status": "RELEASED", "job_id": existing["job_id"]}
     if not intent.exists():
         require(not verified_job_ids(m), "Recovery job already exists without local intent")
-        capacity = m.capacity()
+        capacity = recovery_capacity(m)
         if capacity.get("free_slots", 0) < 1 or capacity.get("gpu_headroom", 0) < 2:
             return {"status": "WAIT_FOR_CAPACITY", "capacity": capacity}
         preflight = subprocess.run(
@@ -198,7 +295,7 @@ def submit(m, aref):
             check=False,
         )
         require(preflight.returncode == 0, "CPU preflight failed: " + preflight.stderr[-2000:])
-        capacity = m.capacity()
+        capacity = recovery_capacity(m)
         if capacity.get("free_slots", 0) < 1 or capacity.get("gpu_headroom", 0) < 2:
             return {"status": "WAIT_FOR_CAPACITY", "capacity": capacity}
         m.put(
