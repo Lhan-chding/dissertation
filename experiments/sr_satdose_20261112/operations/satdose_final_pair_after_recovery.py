@@ -31,6 +31,8 @@ RELEASE_SHA = "6f9117817ab521bfa9ace0bc0bf8dfce1de0098865f7e1b051a84f75d11eed33"
 ORIGINAL_PAIR_SHA = "9b64ee259cac6020361da94e2856eab1c7ff5db89899edf542e3c7c86312d297"
 SUBMITTER = "operations/satdose_launch_parallel_main.py"
 SUBMITTER_SHA = "28d3e0785d834e35a3119d8af4f5e5d7fffdc70b1ad8e277b476cb0d0efd0989"
+ARRAY_READER = RECOVERY / "submit_array_v1/satdose_submit_main_recovery_1771182.py"
+ARRAY_READER_SHA = "5d4fb2d01de228ed3359538a8fed90f34d135696a72e6629853e3a758dec891b"
 CONTROL = "execution/parallel_main_control.py"
 AUDITOR = "operations/satdose_audit_parallel_main.py"
 SHELL_SHA = "f0c47a97a8cdb4ab7af1b1a5c45fb2c7e019ecaa732c1c7782c8ebb9d02ba999"
@@ -339,8 +341,20 @@ def configure_submitter(submitter, binding_sha, binding):
     original_finished = submitter.verify_finished_jobs
     original_command = submitter.intended_command
     original_preflight = submitter.endpoint_preflight
+    original_measure = submitter.measure_capacity
     submitter.LAUNCHER = str(SHELL)
     submitter.CONTROL = str(OPERATOR)
+
+    def measure_capacity():
+        try:
+            return original_measure()
+        except ValueError as exc:
+            if str(exc) != "Unresolved or duplicate queue job":
+                raise
+        reader = submitter.load(ARRAY_READER, ARRAY_READER_SHA, "final_array_capacity")
+        observed = reader.array_aware_capacity(submitter)
+        ready = observed["free_slots"] >= len(SEEDS) and observed["gpu_headroom"] >= 2 * len(SEEDS)
+        return dict(observed, status="CAPACITY_READY" if ready else "CAPACITY_DEFERRED")
 
     def finished(wave, release_ref):
         require(wave == 6, "Final launcher cannot submit earlier waves")
@@ -373,6 +387,7 @@ def configure_submitter(submitter, binding_sha, binding):
         return report
 
     submitter.verify_finished_jobs = finished
+    submitter.measure_capacity = measure_capacity
     submitter.intended_command = command
     submitter.endpoint_preflight = preflight
 

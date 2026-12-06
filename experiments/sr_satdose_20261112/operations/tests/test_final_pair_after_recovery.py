@@ -101,6 +101,37 @@ class FinalPairTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 original.intended_command(seed, wave, release)
 
+    def test_pair_capacity_with_array_elements(self):
+        original = load("pair_capacity_test", OPS / "satdose_launch_parallel_main.py")
+        pins = {"parallel_sources": {mod.AUDITOR: "c" * 64}}
+        ordinary = Mock(side_effect=ValueError("Unresolved or duplicate queue job"))
+        reader = Mock()
+        original.measure_capacity = ordinary
+        with (
+            patch.object(mod, "read", return_value=pins),
+            patch.object(original, "load", return_value=reader) as dependencies,
+        ):
+            mod.configure_submitter(original, "d" * 64, {"independent_audit": audit})
+            for slots, gpu, status in (
+                (1, 5, "CAPACITY_DEFERRED"),
+                (3, 3, "CAPACITY_DEFERRED"),
+                (2, 4, "CAPACITY_READY"),
+            ):
+                reader.array_aware_capacity.return_value = dict(free_slots=slots, gpu_headroom=gpu)
+                self.assertEqual(original.capacity()["status"], status)
+            dependencies.assert_called_with(
+                mod.ARRAY_READER, mod.ARRAY_READER_SHA, "final_array_capacity"
+            )
+            reader.array_aware_capacity.side_effect = ValueError("Queue changed during observation")
+            self.assertEqual(original.capacity()["reason"], "CAPACITY_UNOBSERVED")
+            reader.array_aware_capacity.reset_mock()
+            ordinary.side_effect = ValueError("QoS unavailable")
+            self.assertEqual(original.capacity()["detail"], "QoS unavailable")
+            ordinary.side_effect = None
+            ordinary.return_value = {"status": "CAPACITY_READY"}
+            self.assertEqual(original.capacity(), ordinary.return_value)
+            reader.array_aware_capacity.assert_not_called()
+
     def test_scheduler_inspects_reuses_or_blocks_without_submission(self):
         with TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp).resolve()
@@ -191,6 +222,7 @@ class FinalPairTests(unittest.TestCase):
 
     def test_installed_launcher_matches_pinned_script(self):
         self.assertEqual(mod.sha(OPS.parent / "scheduling" / mod.SHELL.name), mod.SHELL_SHA)
+        self.assertEqual(mod.sha(OPS / mod.ARRAY_READER.name), mod.ARRAY_READER_SHA)
 
 
 if __name__ == "__main__":

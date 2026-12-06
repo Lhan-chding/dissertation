@@ -38,7 +38,7 @@ SHELL = "final_operator/run_final_pair_after_recovery.sh"
 SELF = "satdose_watch_recovery_1771182.py"
 SOURCE_PINS = {
     AUDITOR: "6cc56b1d0fd543e9732da9ebc13282464fd5e31f784abac1308a8a9045673ab0",
-    LAUNCHER: "307c68745adf977d4453c16996f9e561ede864ed4f9a7aeade8005c47a21bcf3",
+    LAUNCHER: "dcfbceeb24bee526dc47c5b788894a97913c0546955e49ffb6f38a652aac4be8",
     SHELL: "f0c47a97a8cdb4ab7af1b1a5c45fb2c7e019ecaa732c1c7782c8ebb9d02ba999",
 }
 ACTIVE = {"PENDING", "RUNNING", "CONFIGURING", "COMPLETING", "SUSPENDED", "RESIZING", "SIGNALING"}
