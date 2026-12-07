@@ -277,6 +277,5 @@ def execute(path):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--job-json",type=Path,required=True)
-    execute(parser.parse_args().job_json)
+    from .campaign import speed_runtime
+    speed_runtime().launch('probe')

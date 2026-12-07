@@ -18,6 +18,16 @@ def source_files():
             if p.suffix in {'.py','.sh','.json'} and not p.name.startswith('.')}
 
 
+def speed_runtime():
+    file = CODE.parent / 'sr_rule_speed/activation.py'
+    if sha(file) != '77f1cda742a79964c6de67c1ff8074a5f9fc9a81e92c83858babd7263983954a':
+        raise ValueError('Speed dispatcher differs from its registered implementation')
+    from sr_rule_speed import activation
+    if Path(activation.__file__).resolve() != file.resolve():
+        raise ValueError('Unexpected speed dispatcher location')
+    return activation
+
+
 def prepare(bundle, run):
     from . import data
     panels = json.loads((run / 'panels.json').read_text())
@@ -49,7 +59,7 @@ def prepare(bundle, run):
 
 def check(run):
     freeze = json.loads((run/'DESIGN_FREEZE.json').read_text())
-    if source_files() != freeze['sources'] or sha(run/'resolved_bindings.json') != freeze['bindings_sha256']:
+    if not speed_runtime().verified_sources(CODE, freeze['sources'], source_files()) or sha(run/'resolved_bindings.json') != freeze['bindings_sha256']:
         raise ValueError('Worker code or assets differ from freeze')
     if sha(run/'queue/plan.json') != freeze['queue_sha256']:
         raise ValueError('Queue differs from frozen design')

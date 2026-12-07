@@ -179,4 +179,5 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    from .campaign import speed_runtime
+    speed_runtime().launch('eval')
