@@ -13,7 +13,9 @@ python -m sr_rule_mechanism.runtime.campaign prepare --bundle "$BUNDLE" --run "$
 python -m sr_rule_mechanism.runtime.queue status --run "$RUN"
 ```
 
-两个 `lhan-srrm-` 作业各申请两张 Pro 6000，共用一个可恢复的任务队列。每个槽位在第一次分配内验证对应父模型的 FP32 训练、1,536 token 容量和恢复，然后领取就绪任务。训练使用双卡，两个独立推理任务可以各用一张卡。正式训练按各路径已提交的检查点续跑。计算节点结束前通过 Slurm 重排；达到重试上限的技术错误列入 `run/queue/failed`。所有任务完成后，最后一个 worker 提交 `lhan-result-` CPU 作业做统计和打包。
+本次部署使用三个 `lhan-srrm-` 作业，每个作业申请两张 Pro 6000，共用一个可恢复的任务队列。两个父模型各自通过 FP32 训练、1,536 token 容量和恢复检查后，独立槽位可复用相应回执并领取任务。训练使用双卡，两个独立推理任务可以各用一张卡。正式训练按各路径已提交的检查点续跑。作业接近时限时通过 Slurm 重排。达到重试上限的技术错误列入 `run/queue/failed`。所有任务完成后，最后一个 worker 提交 `lhan-result-` CPU 作业做统计和打包。
+
+性能优化按新子任务启用。调度器从 `run/speed/ACTIVATION.json` 与卡型回执读取实测通过的实现。单条评测按独立随机种子复用相同 token 前缀，探针复用候选共享的视觉与文本前缀，正式训练可集中计算冻结参考模型的概率。每项的计时和数值对照由对应回执给出。
 
 `run/resolved_bindings.json` 存放起点和 reference 的实测身份，`run/DESIGN_FREEZE.json` 绑定源码和队列。运行进度见 `run/PROGRESS.md` 和 Slurm。最终结果位于 `run/analysis/`。关键检查点为 0、2、8、16、24，临时 G8 副本、技术试跑状态和已被关键检查点覆盖的中间完整状态在完成用途后删除。
 

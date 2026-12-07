@@ -120,7 +120,7 @@ def compatible_profile(feature, result):
         torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
 
 
-def activate(feature, run, freeze, probe_profile=None):
+def activate(feature, run, freeze, probe_profile=None, exact_profile=None):
     pin = run / "speed/ACTIVATION.json"
     if not pin.exists():
         return False
@@ -157,6 +157,11 @@ def activate(feature, run, freeze, probe_profile=None):
         if feature != "probe" or not probe_profile or probe_profile["primary_sha256"] != accepted_receipt:
             return False
         accepted_receipt = probe_profile["receipt_sha256"]
+    if candidate == "eval_exact" and exact_profile and exact_profile["primary_sha256"] == accepted_receipt:
+        path = Path(exact_profile["receipt"])
+        if digest(path) != exact_profile["sha256"]:
+            raise ValueError("Device-specific exact measurement changed")
+        accepted_receipt = exact_profile["sha256"]
     module = module_at(candidate)
     if feature == "eval":
         module.enable(path)
@@ -203,15 +208,16 @@ def launch(feature):
     freeze = verify_run(run)
     if feature != "probe" or spec["op"] == "probe":
         requested_benchmark(run, "EXACT_REQUEST.json", "exact_alloc", "maybe_exact")
-    secondary = None
+    secondary = exact_profile = None
     if feature == "eval" or (feature == "probe" and spec["op"] == "probe"):
         secondary = requested_benchmark(run, "PROBE_PROFILE_REQUEST.json", "probe_profile", "maybe_profile")
+        exact_profile = requested_benchmark(run, "EXACT_PROFILE_REQUEST.json", "exact_profile", "maybe_profile")
     if feature == "train":
         requested_benchmark(run, "BENCHMARK_REQUEST.json", "bench_alloc", "maybe_benchmark")
         activate(feature, run, freeze)
         return training.main()
     if feature == "eval":
-        activate(feature, run, freeze)
+        activate(feature, run, freeze, None, exact_profile)
         return evaluation.main()
 
     # The verified projection has the exact frozen probe algorithm. Keep its
