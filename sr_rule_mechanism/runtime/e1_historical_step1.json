@@ -1,0 +1,54 @@
+{
+  "11031/T0": {
+    "commit_path": "training_transactions/start-11031/T0/step-001/COMMIT.json",
+    "commit_sha256": "a398a01b148246a0f9c82825db8f4be64a34cd228ccf6895ea53dac6ed828fc2",
+    "native_update": {
+      "path": "first_two_control/start-11031/T0/baseline/audit/steps/step-001/NATIVE_UPDATE.json",
+      "sha256": "0743edef78fd4140414be9e4d89965724b75b06acecf1bbfcae9020e846c05cf"
+    },
+    "optimizer_sha256": "30829e040998f4c316db594747efb1d9d24ca8edb85d8e856d0d033d81df96fc",
+    "parameter_update_norm": 0.043504022192513876,
+    "policy_after_sha256": "8bffaecdab19ce331d00f096e578c9ad76c03903d877810a2d012cc32afc75c7",
+    "policy_before_sha256": "bf54236906035d295d2616cc00d9ddf27094c6b572ddee8be3cc1b7c1a243fb6",
+    "scheduler_sha256": "30aea17af64312bb69bad32f7cfd01e9e5a00a2aff4bea4aba5e396967263a3c"
+  },
+  "11031/T1": {
+    "commit_path": "training_transactions/start-11031/T1/step-001/COMMIT.json",
+    "commit_sha256": "ecdca743d993463254020b173f2e5464fd58f74f78ba380cf5b80051111fc796",
+    "native_update": {
+      "path": "first_two_control/start-11031/T1/baseline/audit/steps/step-001/NATIVE_UPDATE.json",
+      "sha256": "6cfcfb6ba8a803a3147d5530e9c8a06427966004141d15e633b64f5bcb7e4354"
+    },
+    "optimizer_sha256": "27202f44d6bc81e6f3d12c865e1086323b90d456d58caede48d943a7e1a1b302",
+    "parameter_update_norm": 0.04364881057571532,
+    "policy_after_sha256": "dc8b130caf19c29f52355a88f3a016736c8d5f12ca9a689b560cdb7f563c780e",
+    "policy_before_sha256": "bf54236906035d295d2616cc00d9ddf27094c6b572ddee8be3cc1b7c1a243fb6",
+    "scheduler_sha256": "30aea17af64312bb69bad32f7cfd01e9e5a00a2aff4bea4aba5e396967263a3c"
+  },
+  "11032/T0": {
+    "commit_path": "training_transactions/start-11032/T0/step-001/COMMIT.json",
+    "commit_sha256": "728e3c5ae7b0bb66730ce8a00d10d6e4b5ffc7cd8801718f343455a3b65778dd",
+    "native_update": {
+      "path": "first_two_control/start-11032/T0/baseline/audit/steps/step-001/NATIVE_UPDATE.json",
+      "sha256": "fe85209fa68edcaf11cc0e544414f21b7f509107b6d6744fd15a9b38609b6963"
+    },
+    "optimizer_sha256": "743aa9e972b3be9dda194793f0507982a44fff545278a60e21ffa2863f2275a9",
+    "parameter_update_norm": 0.04368428256305537,
+    "policy_after_sha256": "294941f3e3fade7cc1a764ff8d90117acd19a1710bc3bd380bbeafa564c0ecaa",
+    "policy_before_sha256": "0cea8f988f9fc99647bd8f8e1d8f733e20000e71ec26b504058b080cccb55ced",
+    "scheduler_sha256": "30aea17af64312bb69bad32f7cfd01e9e5a00a2aff4bea4aba5e396967263a3c"
+  },
+  "11032/T1": {
+    "commit_path": "training_transactions/start-11032/T1/step-001/COMMIT.json",
+    "commit_sha256": "364e927817f26b805fb95e703cfb94767b4874fb103083da839dbedc8fa4510e",
+    "native_update": {
+      "path": "first_two_control/start-11032/T1/baseline/audit/steps/step-001/NATIVE_UPDATE.json",
+      "sha256": "7a816b586d5a6b0c681544b9a4345f7543323466894f4b955dd8b6b5d062c271"
+    },
+    "optimizer_sha256": "3b6dca4b091385fa01e91259d07755b519e5202e384bdb08d956f26290492457",
+    "parameter_update_norm": 0.04372253468596101,
+    "policy_after_sha256": "30a15ece5b0b87da69783fb2a42ac548529e93950d17080e38f0294e30885888",
+    "policy_before_sha256": "0cea8f988f9fc99647bd8f8e1d8f733e20000e71ec26b504058b080cccb55ced",
+    "scheduler_sha256": "30aea17af64312bb69bad32f7cfd01e9e5a00a2aff4bea4aba5e396967263a3c"
+  }
+}

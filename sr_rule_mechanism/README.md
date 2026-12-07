@@ -1,0 +1,18 @@
+# SR-RULE-MECHANISM-20261207
+
+本轮使用用户提供的 2026-12-07 执行包，归档 SHA-256 为 `00ebd0fbabd5c1190f6747d108b1a35cc9a601a51f92f1412171a88829655b1a`。生产环境使用集群已有的 `ssvc-py312`。数据、提示、候选和对照的定义在执行包内。
+
+在专用目录解包后，可使用以下入口。资产绑定和面板生成可以同时运行。相同运行目录中的既有科学结果由 worker 按 COMMIT 恢复。
+
+```bash
+BUNDLE="$PWD/SR_RULE_MECHANISM_CODEX_20261207"
+RUN="$PWD/run"
+python -m sr_rule_mechanism.runtime.registration --bundle "$BUNDLE" --run "$RUN"
+python -m sr_rule_mechanism.runtime.panels --bundle "$BUNDLE" --run "$RUN"
+python -m sr_rule_mechanism.runtime.campaign prepare --bundle "$BUNDLE" --run "$RUN"
+python -m sr_rule_mechanism.runtime.queue status --run "$RUN"
+```
+
+两个 `lhan-srrm-` 作业各申请两张 Pro 6000，共用一个可恢复的任务队列。每个槽位在第一次分配内验证对应父模型的 FP32 训练、1,536 token 容量和恢复，然后领取就绪任务。训练使用双卡，两个独立推理任务可以各用一张卡。正式训练按各路径已提交的检查点续跑。计算节点结束前通过 Slurm 重排；达到重试上限的技术错误列入 `run/queue/failed`。所有任务完成后，最后一个 worker 提交 `lhan-result-` CPU 作业做统计和打包。
+
+`run/resolved_bindings.json` 存放起点和 reference 的实测身份，`run/DESIGN_FREEZE.json` 绑定源码和队列。运行进度见 `run/PROGRESS.md` 和 Slurm。最终结果位于 `run/analysis/`。关键检查点为 0、2、8、16、24，临时 G8 副本、技术试跑状态和已被关键检查点覆盖的中间完整状态在完成用途后删除。

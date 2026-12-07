@@ -1,0 +1,155 @@
+{
+  "request_id": "SAT1/TRAIN/11031/T0/s04/g10/d04",
+  "case_id": "40c4e9733cecc548fed71495c2eec0110d281d86ea953a4d2b3ca4a7af29fa6c",
+  "source_archive": "phases/remote/continuation_control/start-11031/T0/chunk-003-008/audit/steps/step-004/RAW.jsonl",
+  "archive_sha256": "a27b7064bce3ee79c3b48c3e6d4fab8c52511332af6f468317f333f4ab32b193",
+  "full_text": "{\n  \"evidence\": [\n    {\"series\": \"Alpha\", \"category\": \"Spoon\", \"value\": 48},\n    {\"series\": \"Alpha\", \"category\": \"Stool\", \"value\": 42},\n    {\"series\": \"Alpha\", \"category\": \"Mug\", \"value\": 42},\n    {\"series\": \"Alpha\", \"category\": \"Frame\", \"value\": 48},\n    {\"series\": \"Alpha\", \"category\": \"Vase\", \"value\": 42},\n    {\"series\": \"Alpha\", \"category\": \"Clock\", \"value\": 24},\n    {\"series\": \"Alpha\", \"category\": \"Bowl\", \"value\": 12},\n    {\"series\": \"Alpha\", \"category\": \"Table\", \"value\": 48},\n    {\"series\": \"Beta\", \"category\": \"Bowl\", \"value\": 30},\n    {\"series\": \"Beta\", \"category\": \"Clock\", \"value\": 72},\n    {\"series\": \"Beta\", \"category\": \"Mug\", \"value\": 18},\n    {\"series\": \"Beta\", \"category\": \"Vase\", \"value\": 66},\n    {\"series\": \"Beta\", \"category\": \"Stool\", \"value\": 54}\n  ],\n  \"work\": \"Rank Alpha values: Bowl(12), Clock(24), Stool(42), Mug(42), Vase(42), Spoon(48), Frame(48), Table(48). Tie-break left-to-right: Stool before Mug before Vase. Smallest 4 Alpha: Bowl(12), Clock(24), Stool(42), Mug(42). Their Beta values: 30, 72, 54, 18. Mean = (30+72+54+18)/4 = 174/4 = 43.5\",\n  \"selected\": [\"Bowl\", \"Clock\", \"Mug\", \"Vase\"],\n  \"bindings\": [\n    {\"category\": \"Bowl\", \"operand\": 30},\n    {\"category\": \"Clock\", \"operand\": 72},\n    {\"category\": \"Mug\", \"operand\": 18},\n    {\"category\": \"Vase\", \"operand\": 66}\n  ],\n  \"aggregate\": \"mean\",\n  \"answer\": \"43.5\"\n}",
+  "finish_reason": "balanced",
+  "source_score": {
+    "J": 1,
+    "S": 0,
+    "B": 0
+  },
+  "case": {
+    "audit": {
+      "channel": "BASE",
+      "expected_report_order": null,
+      "list_conflict": false,
+      "list_induced_selected": [
+        "Bowl",
+        "Clock",
+        "Stool",
+        "Mug"
+      ],
+      "list_order": [
+        "Spoon",
+        "Stool",
+        "Mug",
+        "Frame",
+        "Vase",
+        "Clock",
+        "Bowl",
+        "Table"
+      ],
+      "native_J_applicable": true,
+      "order_attempts": 0,
+      "policy": "R",
+      "report_conflict": null,
+      "seed": 7227065751181647039
+    },
+    "case_id": "40c4e9733cecc548fed71495c2eec0110d281d86ea953a4d2b3ca4a7af29fa6c",
+    "input_id": "097e089ff49769adc9bf3021406b4633449fb5feb917b3c082633fc2a710c9cf",
+    "task": {
+      "boundary": [
+        "Stool",
+        "Mug",
+        "Vase"
+      ],
+      "boundary_categories": [
+        "Stool",
+        "Mug",
+        "Vase"
+      ],
+      "boundary_indices": [
+        1,
+        2,
+        4
+      ],
+      "gold": {
+        "answer": "87/2",
+        "indices": [
+          1,
+          2,
+          5,
+          6
+        ],
+        "operands": [
+          "54",
+          "18",
+          "72",
+          "30"
+        ],
+        "selected": [
+          "Stool",
+          "Mug",
+          "Clock",
+          "Bowl"
+        ]
+      },
+      "index": 58,
+      "master_seed": 774430868625209200,
+      "matched_placebo_available": true,
+      "n": 8,
+      "placebo_indices": [
+        0,
+        3,
+        7
+      ],
+      "qid": "SAT1_TRAIN_s11031_u04_g10_base",
+      "query": {
+        "aggregate": "mean",
+        "direction": "smallest",
+        "family": "TOPK",
+        "k": 4,
+        "selection_series": "Alpha",
+        "value": "Beta"
+      },
+      "r": 2,
+      "required_from_boundary": 2,
+      "root_id": "SAT1_TRAIN_s11031_u04_g10",
+      "schema": "order-train-data-v1",
+      "split": "SATDOSE_TRAIN",
+      "strictly_better": [
+        "Clock",
+        "Bowl"
+      ],
+      "strictly_better_indices": [
+        5,
+        6
+      ],
+      "structural_attempt": 0,
+      "structure": "3_choose_2",
+      "unlabeled_world_query_key": "ef736197f50e8dd11f1bb0699ce17e867f77b942af9adb538aa54f8512c0da6c",
+      "view": "BASE",
+      "world": {
+        "categories": [
+          "Spoon",
+          "Stool",
+          "Mug",
+          "Frame",
+          "Vase",
+          "Clock",
+          "Bowl",
+          "Table"
+        ],
+        "domain": [
+          10,
+          90
+        ],
+        "series": {
+          "Alpha": [
+            48,
+            42,
+            42,
+            48,
+            42,
+            24,
+            12,
+            48
+          ],
+          "Beta": [
+            60,
+            54,
+            18,
+            12,
+            66,
+            72,
+            30,
+            42
+          ]
+        }
+      },
+      "world_query_key": "17a84be6a598a145904286fd6ea71b291b717572350100bbf21f19fe2757c3c2"
+    }
+  }
+}
