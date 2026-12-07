@@ -78,7 +78,8 @@ def _sample_historical_group(engine, group, root):
     captures = []
     for draw, (sid, rid) in enumerate(zip(group["draw_seeds"], group["request_ids"], strict=True)):
         request = dict(group, request_id=rid)
-        raw = engine.sample(request,root,sid)
+        with engine.backend.native.independent_draw_rng(engine.runtime.torch,[sid]):
+            raw = engine.sample(request,root,sid)
         if (raw["group_size"], raw["group_row_index"], raw["group_seed"], raw["seed"]) != (1,0,sid,sid):
             raise ValueError("Historical single-draw sampler routing changed")
         captures.append(dict(raw, draw=draw, draw_seed=sid, group_id=group["group_id"],
@@ -191,6 +192,28 @@ def collect_batch(engine, spec, bundle, run, bindings, directory):
     return dict(anchor=anchor, exposure=exposure, rollout_source=source, rows=128, policy_sha256=before,
                 raw_path=str(output), raw_sha256=file_sha(output), tokens_sha256=tokens_sha,
                 sampler_logprobs_sha256=logp_sha, reference_sha256=engine.backend.reference_sha256)
+
+
+def retire_batch_group_cache(directory, receipt):
+    """The verified aggregate contains all draw records copied from the staging groups."""
+    directory = Path(directory)
+    cache = directory / "groups"
+    if not cache.is_dir():
+        return
+    aggregate = directory / "RAW.jsonl"
+    if (receipt.get("status") != "COMPLETE" or receipt.get("rows") != 128
+            or Path(receipt["raw_path"]) != aggregate or file_sha(aggregate) != receipt["raw_sha256"]):
+        raise ValueError("Cannot retire E1 group cache before the full batch is published")
+    rows = read_rows(aggregate)
+    for slot in range(16):
+        path = cache / f"g{slot:02d}.json"
+        if path.is_file():
+            original = json.loads(path.read_text())["rows"]
+            if original != rows[slot*8:(slot+1)*8]:
+                raise ValueError("E1 staging group differs from its published aggregate")
+            path.unlink()
+    if not any(cache.iterdir()):
+        cache.rmdir()
 
 
 def save_tensor(path, value):

@@ -105,6 +105,8 @@ class Backend:
         for key, value in self.native.generation_recipe().items():
             setattr(rt.generation_config, key, value)
         rt.identity.update(experiment_id="SR-RULE-MECHANISM-20261207", parent_id=parent,
+                           runtime_recipe="SR-RULE-native-full-sequence-1536",
+                           generation_config_expanded=rt.generation_config.to_dict(),
                            dtype="float32", input_float_dtype="float32", probability_dtype="float32",
                            model_cast_from_dtype=original_dtype, forward_parameter_dtypes=["float32"],
                            forward_float_buffer_dtypes=["float32"], numerics=rt._srf5_numerics,

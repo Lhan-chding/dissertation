@@ -93,21 +93,29 @@ class Engine:
                     scheduler=scheduler, scheduler_sha256=self.ops.state_hash(scheduler),
                     rng=packed, rng_sha256=self.ops.state_hash(rng))
 
-    def load_state(self, state):
+    def _unpack_rng(self, packed, expected_digest):
         import numpy as np
 
+        rng = dict(packed)
+        algorithm, keys, position, has_gauss, cached = rng["numpy"]
+        rng["numpy"] = (algorithm, np.asarray(keys, dtype=np.uint32), position, has_gauss, cached)
+        require(len(rng["cuda"]) == self.runtime.torch.cuda.device_count(), "RNG GPU count differs")
+        digest = self.ops.state_hash(rng)
+        require(expected_digest is None or expected_digest == digest, "Saved RNG differs from its digest")
+        return rng, digest
+
+    def _restore_rng(self, rng, digest):
+        self.ops.restore_rng(rng)
+        require(self.ops.state_hash(self.ops.capture_rng()) == digest, "RNG restore failed")
+
+    def load_state(self, state):
         require(state["reference_sha256"] == self.backend.reference_sha256, "Wrong reference")
         if "parameter_names" in state:
             require(state["parameter_names"] == list(self.parameters), "Optimizer parameter order differs")
         for key in ("policy", "optimizer", "scheduler"):
             if key + "_sha256" in state:
                 require(self.ops.state_hash(state[key]) == state[key + "_sha256"], f"Changed {key}")
-        rng = dict(state["rng"])
-        algorithm, keys, position, has_gauss, cached = rng["numpy"]
-        rng["numpy"] = (algorithm, np.asarray(keys, dtype=np.uint32), position, has_gauss, cached)
-        require(len(rng["cuda"]) == self.runtime.torch.cuda.device_count(), "RNG GPU count differs")
-        rng_hash = self.ops.state_hash(rng)
-        require(state.get("rng_sha256", rng_hash) == rng_hash, "Saved RNG differs from its digest")
+        rng, rng_hash = self._unpack_rng(state["rng"], state.get("rng_sha256"))
         self.load_policy(state["policy"])
         # PyTorch can retain caller-owned CPU Adam tensors, including the
         # scalar step counter, when load_state_dict needs no device conversion.
@@ -118,13 +126,27 @@ class Engine:
         require(self.scheduler.last_epoch == self.step and
                 all(float(v["step"]) == self.step for v in self.optimizer.state.values()) and
                 len(self.optimizer.state) == (496 if self.step else 0), "Adam/scheduler cursor differs")
-        self.ops.restore_rng(rng)
-        require(self.ops.state_hash(self.ops.capture_rng()) == rng_hash, "RNG restore failed")
+        self._restore_rng(rng, rng_hash)
         for name, loaded in (("optimizer", self.optimizer.state_dict()), ("scheduler", self.scheduler.state_dict())):
             expected = state.get(name + "_sha256")
             if expected:
                 require(self.ops.state_hash(loaded) == expected, f"Restored {name} state differs")
         self.runtime.identity.update(step=self.step, policy_hash=self.ops.state_hash(state["policy"]))
+
+    def restore_historical_start_rng(self, packed_rng, expected_digest):
+        """Restore the registered SATDOSE GENESIS RNG from its byte-equivalent midpoint."""
+        require(self.parent == "b0" and self.step == 0 and len(self.optimizer.state) == 0,
+                "Historical START requires a fresh b0 fork")
+        # All four archived first_two_control/*/*/baseline/audit/GENESIS.json
+        # receipts have these identical optimizer, scheduler and native RNG digests.
+        require(self.ops.state_hash(self.optimizer.state_dict()) ==
+                "76bd5052823f85b9bc18597126c0b33b26e2fd2671e4203209cec651a3cc9853" and
+                self.ops.state_hash(self.scheduler.state_dict()) ==
+                "d682c15ea98a689a969c40ea3f2fac46bf397bd61644293aebf3cc9e201e7fe4",
+                "Fresh Adam/scheduler differs from historical GENESIS")
+        require(expected_digest == "ba8e99780ff91ed343b1d0d4f02525f803160a7628e71e6beb4b83d67aec084d",
+                "Historical midpoint RNG differs from GENESIS")
+        self._restore_rng(*self._unpack_rng(packed_rng, expected_digest))
 
     def update(self, rows, advantages, inputs_root=None):
         """Apply exactly one same-policy update on 128 original completion trajectories."""

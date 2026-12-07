@@ -144,6 +144,13 @@ def _load(engine, spec):
         engine.load_state(payload)
         if payload.get("rng_sha256") and engine.ops.state_hash(engine.ops.capture_rng()) != payload["rng_sha256"]:
             raise ValueError("Restored original RNG differs from the bound pre-state")
+    if fresh_historical and op in ("batch","update"):
+        cohort = json.loads(Path(spec["bindings"]).read_text())["legacy_states"]
+        source = cohort[f'{spec["anchor"]["seed"]}/T0/08']
+        # The resolver pins the entire donor checkpoint; mmap faults only RNG
+        # tensor pages here. Its RNG digest also occurs in all four GENESIS receipts.
+        packed = torch.load(source["state_path"],map_location="cpu",weights_only=True,mmap=True)["rng"]
+        engine.restore_historical_start_rng(packed,source["rng_sha256"])
     if op != "probe" and engine.step != spec["anchor"]["step"]:
         raise ValueError("E1 anchor optimizer cursor differs")
 
@@ -246,8 +253,11 @@ def execute(path):
     directory.mkdir(parents=True,exist_ok=True)
     out = directory/"RECEIPT.json"
     if out.exists():
-        if json.loads(out.read_text()).get("spec_sha256") != file_sha(path):
+        receipt = json.loads(out.read_text())
+        if receipt.get("spec_sha256") != file_sha(path):
             raise ValueError("Existing receipt refers to another job specification")
+        if spec["op"] == "batch":
+            e1.retire_batch_group_cache(directory,receipt)
         return
     cfg = json.loads(bp.read_text())
     engine = Engine(bundle,cfg,spec["parent"],directory,spec.get("anchor",{}).get("seed",0),spec["job"])
@@ -260,7 +270,10 @@ def execute(path):
         result = e1.one_update(engine,spec,directory)
     else:
         raise ValueError("Unregistered mechanism operation")
-    save_json(out,dict(result,status="COMPLETE",job=spec["job"],spec_sha256=file_sha(path)))
+    receipt = dict(result,status="COMPLETE",job=spec["job"],spec_sha256=file_sha(path))
+    save_json(out,receipt)
+    if spec["op"] == "batch":
+        e1.retire_batch_group_cache(directory,receipt)
 
 
 if __name__ == "__main__":
