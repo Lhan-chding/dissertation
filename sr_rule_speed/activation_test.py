@@ -60,6 +60,55 @@ class ActivationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'source'):
                 a.activate('probe',run,freeze)
 
+    def test_exact_candidate_has_independent_receipt_and_dispatch_pins(self):
+        with TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            write(run/'DESIGN_FREEZE.json', {})
+            design = a.digest(run/'DESIGN_FREEZE.json')
+            report = dict(schema=a.EXACT_EVAL_SCHEMA, status='PASS', speedup=1.3, design_sha256=design,
+                          source_sha256=a.digest(a.SPEED/'eval_exact.py'),
+                          benchmark_sha256=a.digest(a.SPEED/'eval_exact_benchmark.py'),
+                          dispatch_sha256=a.digest(a.SPEED/'eval_batch.py'))
+            path = run/'exact-result.json'
+            def publish(data):
+                write(path,data)
+                write(run/'speed/ACTIVATION.json',dict(design_sha256=design,features={
+                    'eval':dict(receipt=str(path),sha256=a.digest(path))}))
+            with patch.object(a,'module_at') as module:
+                publish(report | {'status':'FALLBACK'})
+                self.assertFalse(a.activate('eval',run,{}))
+                module.assert_not_called()
+                publish(report)
+                self.assertTrue(a.activate('eval',run,{}))
+                module.assert_called_once_with('eval_exact')
+                module.return_value.enable.assert_called_once_with(path)
+            publish(report | {'dispatch_sha256':'different'})
+            with self.assertRaisesRegex(ValueError,'dispatcher'):
+                a.activate('eval',run,{})
+            publish(report | {'source_sha256':a.digest(a.SPEED/'eval_batch.py')})
+            with self.assertRaisesRegex(ValueError,'source'):
+                a.activate('eval',run,{})
+
+    def test_exact_request_runs_before_scientific_entry_and_plain_jobs_continue(self):
+        with TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            write(run/'speed/EXACT_REQUEST.json',dict(exact_alloc_sha256='module-pin'))
+            write(run/'job.json',dict(run=str(run),run_root=str(run),op='probe'))
+            for feature, entry in [('train',training),('eval',evaluation),('probe',probes)]:
+                science = 'execute' if feature == 'probe' else 'main'
+                args = ['run','--run',str(run)] if feature == 'eval' else ['--job-json',str(run/'job.json')]
+                calls=[]
+                with (self.subTest(feature=feature),patch.object(a,'verify_run',return_value={}),
+                      patch.object(a,'digest',return_value='module-pin'),
+                      patch.object(a,'activate',side_effect=lambda *args:calls.append('activate')),
+                      patch.object(a,'module_at') as module,patch.object(probes,'file_sha',wraps=probes.file_sha),
+                      patch.object(entry,science,side_effect=lambda *args:calls.append('science')),
+                      patch('sys.argv',[feature,*args])):
+                    module.return_value.maybe_exact.side_effect=lambda run:calls.append('benchmark')
+                    a.launch(feature)
+                    module.assert_called_once_with('exact_alloc')
+                    self.assertEqual(calls,['benchmark','activate','science'])
+
     def test_formal_probe_uses_original_key_and_e1_stays_baseline(self):
         with TemporaryDirectory() as tmp:
             spec = Path(tmp)/'job.json'

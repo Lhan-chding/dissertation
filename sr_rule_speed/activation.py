@@ -22,6 +22,7 @@ FEATURES = {
     "eval": ("eval_batch", "eval_benchmark"),
     "probe": ("probe", "probe_benchmark"),
 }
+EXACT_EVAL_SCHEMA = "srrm-singleton-prefix-fork-v1"
 GATE = '''
 def speed_runtime():
     file = CODE.parent / 'sr_rule_speed/activation.py'
@@ -119,7 +120,7 @@ def compatible_profile(feature, result):
         torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
 
 
-def activate(feature, run, freeze):
+def activate(feature, run, freeze, probe_profile=None):
     pin = run / "speed/ACTIVATION.json"
     if not pin.exists():
         return False
@@ -138,6 +139,10 @@ def activate(feature, run, freeze):
     if result.get("status") != "PASS":
         return False
     candidate, benchmark = FEATURES[feature]
+    if feature == "eval" and result.get("schema") == EXACT_EVAL_SCHEMA:
+        candidate, benchmark = "eval_exact", "eval_exact_benchmark"
+        if result["dispatch_sha256"] != digest(SPEED / "eval_batch.py"):
+            raise ValueError("Exact evaluation dispatcher differs from benchmark")
     if (result["source_sha256"] != digest(SPEED / (candidate + ".py"))
             or result["benchmark_sha256"] != digest(SPEED / (benchmark + ".py"))
             or result["design_sha256"] != design):
@@ -147,16 +152,38 @@ def activate(feature, run, freeze):
     if feature == "probe" and (not result["eligible"] or result["profile"] != "cached"
             or result["baseline_sha256"] != freeze["sources"]["runtime/backend.py"]):
         raise ValueError("Probe result does not validate the frozen candidate scorer")
+    accepted_receipt = selected["sha256"]
     if not compatible_profile(feature, result):
-        return False
+        if feature != "probe" or not probe_profile or probe_profile["primary_sha256"] != accepted_receipt:
+            return False
+        accepted_receipt = probe_profile["receipt_sha256"]
     module = module_at(candidate)
     if feature == "eval":
         module.enable(path)
     else:
         module.enable()
+    if feature == "probe" and accepted_receipt != selected["sha256"]:
+        from sr_rule_mechanism.runtime import probes
+        serialize = probes.compact
+        def serialize_profile(endpoint):
+            endpoint["code"]["probe_profile_receipt"] = accepted_receipt
+            return serialize(endpoint)
+        probes.compact = serialize_profile
     print(json.dumps(dict(event="SPEED_PROFILE_ACTIVE", feature=feature, implementation=result["source_sha256"],
-                          receipt_sha256=selected["sha256"])), flush=True)
+                          receipt_sha256=accepted_receipt)), flush=True)
     return True
+
+
+def requested_benchmark(run, request_name, module_name, method_name):
+    path = run / "speed" / request_name
+    try:
+        request = read(path)
+    except FileNotFoundError:
+        # Another worker may finish the request before this task acquires the lock.
+        return
+    if request[module_name + "_sha256"] != digest(SPEED / (module_name + ".py")):
+        raise ValueError("Benchmark dispatcher source mismatch")
+    return getattr(module_at(module_name), method_name)(run)
 
 
 def launch(feature):
@@ -174,12 +201,13 @@ def launch(feature):
         spec = read(args.job_json)
         run = Path(spec["run_root" if feature == "train" else "run"]).resolve()
     freeze = verify_run(run)
+    if feature != "probe" or spec["op"] == "probe":
+        requested_benchmark(run, "EXACT_REQUEST.json", "exact_alloc", "maybe_exact")
+    secondary = None
+    if feature == "eval" or (feature == "probe" and spec["op"] == "probe"):
+        secondary = requested_benchmark(run, "PROBE_PROFILE_REQUEST.json", "probe_profile", "maybe_profile")
     if feature == "train":
-        request = run / "speed/BENCHMARK_REQUEST.json"
-        if request.is_file():
-            if read(request)["bench_alloc_sha256"] != digest(SPEED / "bench_alloc.py"):
-                raise ValueError("Benchmark dispatcher source mismatch")
-            module_at("bench_alloc").maybe_benchmark(run)
+        requested_benchmark(run, "BENCHMARK_REQUEST.json", "bench_alloc", "maybe_benchmark")
         activate(feature, run, freeze)
         return training.main()
     if feature == "eval":
@@ -197,5 +225,5 @@ def launch(feature):
         return original_sha(path)
     probes.file_sha = scientific_sha
     if spec["op"] == "probe":
-        activate(feature, run, freeze)
+        activate(feature, run, freeze, secondary)
     return probes.execute(args.job_json)
