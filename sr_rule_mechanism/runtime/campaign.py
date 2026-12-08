@@ -20,7 +20,7 @@ def source_files():
 
 def speed_runtime():
     file = CODE.parent / 'sr_rule_speed/activation.py'
-    if sha(file) != 'd069ae041c1a11a5c849995a5b0821090d8878b5b3fcbd4787fb5b1ae8046985':
+    if sha(file) != '82c28b6d93f1575abaf3f315fac2bdd1c3f872276dd6dc9a16b4fa2e5381cd2b':
         raise ValueError('Speed dispatcher differs from its registered implementation')
     from sr_rule_speed import activation
     if Path(activation.__file__).resolve() != file.resolve():

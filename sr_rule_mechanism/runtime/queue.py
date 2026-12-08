@@ -339,6 +339,9 @@ def main():
     elif args.action == "status":
         status(args.run)
     else:
+        if (args.run / "phase8/REQUEST.json").exists():
+            from .campaign import speed_runtime
+            return speed_runtime().phase8_worker(args.run.resolve())
         return drain(args.run)
 
 

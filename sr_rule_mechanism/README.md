@@ -20,3 +20,9 @@ python -m sr_rule_mechanism.runtime.queue status --run "$RUN"
 `run/resolved_bindings.json` 存放起点和 reference 的实测身份，`run/DESIGN_FREEZE.json` 绑定源码和队列。运行进度见 `run/PROGRESS.md` 和 Slurm。最终结果位于 `run/analysis/`。关键检查点为 0、2、8、16、24，临时 G8 副本、技术试跑状态和已被关键检查点覆盖的中间完整状态在完成用途后删除。
 
 本次集群部署位于 `/projects/_ssd/varunssd/louis-ssvc/sr_rule_mechanism_20261207`。新增的 `run/paths`、`run/mechanism`、`run/probe_cache`、`run/evaluation/A_TIES`、`run/evaluation/B_VALUES` 和 `run/analysis` 分别链接到 `/projects/_hdd/varunhdd/louis-ssvc/sr_rule_mechanism_20261207` 内的对应目录。每份产物直接写入私有 HDD 项目目录，SSD 承载模型、冻结输入和调度元数据。
+
+## 第 8 步阶段实验
+
+2026-12-08 将当前执行范围收窄到任务 A 的两个起点、首个预设种子 2026120711 和 C100、M50、MZERO_L 三组。原设计和已写入的检查点继续用于这六条路径。运行目录内的 `phase8/REQUEST.json` 固定本阶段范围及代码摘要，作业重排后也按该范围恢复。
+
+每个双卡作业领取一条可执行的训练路径。训练到第 8 步后，对应的单卡 DEV 评测即可执行。六个端点使用同样的 32 道题，每题分别按图表和列表作答。调度器核实全部 24 个训练段和六个评测端点后，将按图表选对、按列表选对和同题两次均选对的计数写入 `run/analysis/PHASE8_DEV_zh.md`，并生成 `run/phase8/COMPLETE.json`。阶段完成即释放计算资源，后续扩展取决于对开发集结果的判断。

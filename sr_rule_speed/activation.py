@@ -58,7 +58,11 @@ def changes(name):
                '        from .campaign import speed_runtime\n'
                '        lane = speed_runtime().ServerLane(rows)\n' + old)
         scan = '                for row, tag, deps in rows:'
-        return [(old, new), (scan,
+        drain = "        return drain(args.run)"
+        phase = ('        if (args.run / "phase8/REQUEST.json").exists():\n'
+                 '            from .campaign import speed_runtime\n'
+                 '            return speed_runtime().phase8_worker(args.run.resolve())\n')
+        return [(drain, phase + drain), (old, new), (scan,
                 '                choices = lane.choices(q, done, failed, active, free) if lane else rows\n'
                 '                for row, tag, deps in choices:')]
     if name in CLI:
@@ -159,6 +163,27 @@ def module_at(name):
     if Path(module.__file__).resolve() != SPEED / (name + ".py"):
         raise ValueError("Unexpected feature module location")
     return module
+
+
+def phase8_request(run):
+    return {
+        "design_sha256": digest(run / "DESIGN_FREEZE.json"),
+        "task": "A_TIES", "parents": ["b0", "b1"], "replicate": 1,
+        "arms": ["C100", "M50", "MZERO_L"], "step": 8, "panel": "DEV",
+        "sources": {name: digest(SPEED / (name + ".py")) for name in
+                    ("phase8", "phase8_results", "phase8_handoff")},
+    }
+
+
+def check_phase8_request(run):
+    verify_run(run)
+    if read(run / "phase8/REQUEST.json") != phase8_request(run):
+        raise ValueError("Stage selection or deployed worker differs from its request")
+
+
+def phase8_worker(run):
+    check_phase8_request(run)
+    return module_at("phase8").drain(run)
 
 
 def compatible_profile(feature, result):
