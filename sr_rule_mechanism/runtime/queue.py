@@ -178,6 +178,10 @@ def drain(run, attempts=2):
     job = os.environ["SLURM_JOB_ID"]
     rows = [(row, key(row["id"]), {key(d) for d in row["deps"]}) for row in plan]
     (q / "logs").mkdir(exist_ok=True)
+    lane = None
+    if os.environ.get("SLURM_JOB_NAME") == "lhan-srrm-" + key(str(run))[:10] + "-1":
+        from .campaign import speed_runtime
+        lane = speed_runtime().ServerLane(rows)
     active = {}
     stopping = []
     for sig in (signal.SIGUSR1, signal.SIGTERM, signal.SIGINT):
@@ -208,7 +212,8 @@ def drain(run, attempts=2):
             free = [gpu for gpu in cards if all(gpu not in a[2] for a in active.values())]
             if free:
                 done, failed = names(q / "done"), names(q / "failed")
-                for row, tag, deps in rows:
+                choices = lane.choices(q, done, failed, active, free) if lane else rows
+                for row, tag, deps in choices:
                     count = row.get("gpus", 2)
                     if tag in active or tag in done or tag in failed or not deps <= done or count > len(free):
                         continue

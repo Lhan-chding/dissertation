@@ -8,10 +8,12 @@ import json
 import math
 from pathlib import Path
 import sys
+import time
 
 
 SPEED = Path(__file__).resolve().parent
 ORIGINAL = {
+    "runtime/queue.py": "942af54d631658f708bd44b876df67fa21a1433f6f6e7aa4db18482255dd2ce4",
     "runtime/campaign.py": "7d9302618c2b10a43874ba720496bfb59a8d8b7a65ca31a07baa311dcb3dad11",
     "runtime/training.py": "8a49ae17fb47dfaaa0491056804bcabf550e76c7646bfb0599372365c689f618",
     "runtime/evaluation.py": "072e8e4edd41dc7bba5bc77f1799c4b02d1b1eb5545b0250761a27ed53583345",
@@ -48,7 +50,17 @@ def digest(path):
 
 
 def changes(name):
-    """The entire admitted delta, reversible to four known pre-migration files."""
+    """The entire admitted delta, reversible to known pre-migration files."""
+    if name == "runtime/queue.py":
+        old = '    active = {}\n    stopping = []'
+        new = ('    lane = None\n'
+               '    if os.environ.get("SLURM_JOB_NAME") == "lhan-srrm-" + key(str(run))[:10] + "-1":\n'
+               '        from .campaign import speed_runtime\n'
+               '        lane = speed_runtime().ServerLane(rows)\n' + old)
+        scan = '                for row, tag, deps in rows:'
+        return [(old, new), (scan,
+                '                choices = lane.choices(q, done, failed, active, free) if lane else rows\n'
+                '                for row, tag, deps in choices:')]
     if name in CLI:
         old, kind = CLI[name]
         new = (old.splitlines()[0] + "\n    from .campaign import speed_runtime\n"
@@ -76,6 +88,56 @@ def verified_sources(code, frozen, actual):
         if hashlib.sha256(contents).hexdigest() != expected:
             return False
     return True
+
+
+def single_workload(item):
+    row = item[0]
+    if row.get("gpus", 2) == 2:
+        return 0
+    job = row["id"]
+    if job.startswith("evaluate/"):
+        return 1 if job.rsplit("/", 1)[-1] in ("02", "08", "16") else 3
+    return 2
+
+
+class ServerLane:
+    """Prioritize whole-node tasks and keep both cards usable for other work."""
+
+    def __init__(self, rows):
+        self.rows = sorted(rows, key=single_workload)
+        self.dual = [item for item in self.rows if single_workload(item) == 0]
+        self.short = [item for item in self.rows if single_workload(item) == 1]
+        # Bound shared-filesystem lock probes while a long singleton is running.
+        self.last_check = 0
+        self.last_active = None
+        self.dual_available = False
+
+    def choices(self, queue, done, failed, active, free):
+        if len(free) == 2 or not active:
+            self.last_active = None
+            return self.rows
+        active_id = next(iter(active))
+        now = time.monotonic()
+        if active_id != self.last_active or now - self.last_check >= 10:
+            from sr_rule_mechanism.runtime.queue import take_lock
+            self.last_active, self.last_check = active_id, now
+            self.dual_available = False
+            for _, tag, deps in self.dual:
+                if tag in done or tag in failed or not deps <= done:
+                    continue
+                lock = take_lock(queue / "locks" / tag)
+                if lock is not None:
+                    with lock:
+                        if (queue/"done"/tag).exists() or (queue/"failed"/tag).exists():
+                            continue
+                    self.dual_available = True
+                    break
+        if not self.dual_available:
+            return self.rows
+        # Long single-card endpoints can overlap short 64-request DEV work.
+        # Once only a short endpoint is left, let it finish to reunite the pair.
+        running_row = active[active_id][3]
+        return self.short if single_workload((running_row,)) != 1 else []
 
 
 def read(path):
