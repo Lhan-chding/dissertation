@@ -30,3 +30,9 @@ python -m sr_rule_mechanism.runtime.queue status --run "$RUN"
 ## 从第 8 步续训至第 16 步
 
 第 16 步沿用上述六条路径、训练种子和开发集。以 `sr_rule_speed/phase16.sh PYTHON RUN` 启动独立双卡作业，三个作业共享原冻结队列中的第 10、12、14、16 步训练段和第 16 步 DEV 评测。每个训练段包含两次更新。第 8 步检查点提供模型、优化器和随机状态。阶段报告 `run/analysis/PHASE16_DEV_zh.md` 比较第 8 和第 16 步的图表正确数、列表正确数、同题双对数以及 M50 相对两组对照的差值。是否继续第 24 步由本阶段结果决定。
+
+## 第 24 步独立主评测
+
+`sr_rule_speed/phase24.sh PYTHON RUN` 从上述六个第 16 步检查点继续训练，各增加八次更新。每个第 24 步检查点可独立启动任务 A 的 AUTH_MAIN 评测。每组使用冻结的 256 道题，每题按图表和列表各采样四次，六组共 12,288 个回答。每组分八片，作业共享剩余任务。原始输出位于 `run/phase24/main`，本次部署将其直接写入该项目的私有 HDD 目录。
+
+`run/analysis/PHASE24_AUTH_MAIN_zh.md` 分别报告 b0 和 b1 的两种授权正确率、主指标 Q_ind 和按抽样序号配对的同题双对率 Q_pair。M50 对 C100 是主要比较，M50 对 MZERO_L 检验列表反馈的作用。第 16 步 DEV 和第 24 步 AUTH_MAIN 使用不同题目，跨面板只比较优势的方向。
