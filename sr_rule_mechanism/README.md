@@ -42,3 +42,5 @@ python -m sr_rule_mechanism.runtime.queue status --run "$RUN"
 本轮采用固定种子 2026120711，保留两个起点、任务 A 的五组和任务 B 的三组，共 16 条训练路径。启动时已有六条训练至第 24 步，其余路径合计还需 226 次更新。队列沿用原计划的 E0 探针、历史 E1 的 12 批数据与 72 次干预、干预后探针，以及相应的 DEV、共同 START、完整终点评测和迁移题。
 
 在集群项目根目录运行 `python -m sr_rule_speed.single_eval --run RUN`，把已完成的六组 AUTH_MAIN 回答接入正式终点。以 `sr_rule_speed/single_seed.sh PYTHON RUN` 启动三个共享队列的双卡作业。GPU 完成回执位于 `RUN/single_seed/GPU_COMPLETE.json`。CPU 汇总入口为 `sr_rule_speed/single_delivery.sh PYTHON RUN`，分析和交付文件写在 `RUN/analysis/single_seed/`。训练种子固定，效应区间基于题目抽样，历史干预另按冻结的锚点报告。
+
+第三个作业（名称以 `-extra-0` 结尾）也可申请单卡，只领取计划中标为单卡的评测和探针任务。其余两个双卡作业可继续并行执行正式训练和 E1 干预。GPU 任务全部完成后，工作进程自动提交一次 CPU 汇总作业。如果调度器拒绝提交，工作进程用当前节点的 CPU 完成汇总。

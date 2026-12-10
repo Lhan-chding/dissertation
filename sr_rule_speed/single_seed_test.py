@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from sr_rule_mechanism.runtime import queue
 from sr_rule_speed import single_seed
@@ -23,6 +24,22 @@ raise SystemExit(stage.drain(Path(sys.argv[1])))"""
 
 
 class SingleSeedTest(unittest.TestCase):
+    def test_cpu_submission_waits_for_gpu_completion_and_runs_once(self):
+        with TemporaryDirectory() as name:
+            run = Path(name) / "run"
+            queue.write_json(run / "queue/submit_profile.json",
+                             dict(account="rose", qos="teacher", partition="cluster02"))
+            with patch.object(subprocess, "check_output", return_value="") as lookup, \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], 0, stdout="123\n", stderr="")) as submit:
+                single_seed.submit_results_if_ready(run)
+                lookup.assert_not_called()
+                queue.write_json(run / "single_seed/GPU_COMPLETE.json", {"status":"COMPLETE"})
+                single_seed.submit_results_if_ready(run)
+                single_seed.submit_results_if_ready(run)
+                submit.assert_called_once()
+                self.assertEqual(json.loads((run / "single_seed/delivery_submission.json").read_bytes())["job"], "123")
+
     def test_replicates_and_shared_anchors(self):
         for tag in ("train/A_TIES/b1/r1/ALIGN/10", "train/B_VALUES/b0/r1/M50/08",
                     "evaluate/B_VALUES/b0/r0/START/00", "evaluate/A_TIES/b1/r1/PLACEBO/24",
@@ -57,7 +74,8 @@ class SingleSeedTest(unittest.TestCase):
             queue.write_json(run / "queue/plan.json", tasks)
             jobs = [subprocess.Popen([sys.executable, "-c", WORKER, str(run)],
                 env=dict(os.environ, SLURM_JOB_ID=str(i), SLURM_JOB_NAME="lhan-test-"+lane,
-                         CUDA_VISIBLE_DEVICES="0,1")) for i,lane in enumerate(("0","1","extra-0"))]
+                         CUDA_VISIBLE_DEVICES="0" if lane == "extra-0" else "0,1"))
+                    for i,lane in enumerate(("0","1","extra-0"))]
             try:
                 import time
                 end = time.monotonic() + 15

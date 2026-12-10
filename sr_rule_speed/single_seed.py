@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import time
 
 from sr_rule_mechanism.runtime import campaign, queue
@@ -70,6 +71,43 @@ def finish(run, rows):
             done_ids=sorted(row["id"] for row, _, _ in rows)), freeze=True)
 
 
+def submit_results_if_ready(run):
+    folder = run / "single_seed"
+    if not (folder / "GPU_COMPLETE.json").is_file():
+        return
+    marker = folder / "delivery_submission.json"
+    with queue.take_lock(folder / "delivery_submission.lock", blocking=True):
+        if marker.exists() or (folder / "COMPLETE.json").exists():
+            return
+        name = "lhan-result-r1"
+        active = subprocess.check_output(
+            ["squeue", "--me", "-h", "-n", name, "-o", "%i|%Z"], text=True)
+        jobs = [line.split("|", 1)[0] for line in active.splitlines()
+                if line.endswith("|" + str(run.parent))]
+        if len(jobs) > 1:
+            raise RuntimeError("Multiple active single-seed report jobs")
+        if jobs:
+            job = jobs[0]
+        else:
+            profile = json.loads((run / "queue/submit_profile.json").read_bytes())
+            command = ["sbatch", "--parsable", "--job-name=" + name,
+                       "--account=" + profile["account"], "--qos=" + profile["qos"],
+                       "--partition=" + profile["partition"], "--chdir=" + str(run.parent),
+                       "--output=" + str(run / "queue/logs/single-delivery-%j.log"),
+                       str(run.parent / "sr_rule_speed/single_delivery.sh"), sys.executable, str(run)]
+            result = subprocess.run(command, text=True, capture_output=True)
+            if result.returncode:
+                # A full per-user submission quota can include this final worker.
+                # Finish on its allocated CPU instead of losing the report.
+                print(result.stderr, file=sys.stderr, flush=True)
+                subprocess.run(["bash", *command[-3:]], cwd=run.parent, check=True)
+                return
+            job = result.stdout.strip().split(";")[0]
+            if not job.isdecimal():
+                raise RuntimeError(f"Unrecognized sbatch job ID: {job}")
+        queue.write_json(marker, dict(job=job, name=name), freeze=True)
+
+
 def drain(run):
     run = run.resolve()
     q = run / "queue"
@@ -78,8 +116,10 @@ def drain(run):
     pre_import = [entry for entry in rows if not needs_main_reuse(entry[0]["id"])]
     tags = {tag for _, tag, _ in rows}
     cards = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
-    if len(cards) != 2 or not all(cards) or len(set(cards)) != 2:
-        raise ValueError("Expected two distinct Slurm GPUs")
+    allowed_counts = (1, 2) if os.environ["SLURM_JOB_NAME"].endswith("-extra-0") else (2,)
+    if len(cards) not in allowed_counts or not all(cards) or len(set(cards)) != len(cards):
+        raise ValueError("Unexpected GPU allocation for this single-seed worker")
+    eligible_tags = {tag for row, tag, _ in rows if row.get("gpus", 2) <= len(cards)}
     job = os.environ["SLURM_JOB_ID"]
     active = {}
     stopping = []
@@ -109,7 +149,7 @@ def drain(run):
                 if not active and imported:
                     # An unfinished predecessor can unlock more work for this
                     # pair. When only busy terminal tasks remain, release it.
-                    if failed or all(deps <= done for _, tag, deps in rows if tag not in done):
+                    if failed or eligible_tags <= done or all(deps <= done for _, tag, deps in rows if tag not in done):
                         return int(bool(failed))
             if changed or time.monotonic() - last >= 30:
                 heartbeat()
@@ -130,4 +170,7 @@ if __name__ == "__main__":
     run = parser.parse_args().run.resolve()
     activation.check_phase8_request(run)
     campaign.check(run)
-    raise SystemExit(drain(run))
+    status = drain(run)
+    if status == 0:
+        submit_results_if_ready(run)
+    raise SystemExit(status)
