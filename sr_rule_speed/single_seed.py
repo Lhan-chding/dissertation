@@ -40,6 +40,14 @@ def needs_main_reuse(task):
 
 
 def lane_order(rows, name):
+    # Keep each start's two primary B endpoints adjacent. A busy task's lock
+    # lets another GPU take the next endpoint or resume its usual lane.
+    primary = (
+        "evaluate/B_VALUES/b0/r1/C100/24",
+        "evaluate/B_VALUES/b0/r1/M50/24",
+        "evaluate/B_VALUES/b1/r1/C100/24",
+        "evaluate/B_VALUES/b1/r1/M50/24",
+    )
     if name.endswith("-extra-0"):
         order = ("evaluate", "probe", "train", "e1")
     elif name.endswith("-1"):
@@ -48,7 +56,10 @@ def lane_order(rows, name):
         order = ("train", "e1", "probe", "evaluate")
 
     def priority(entry):
-        task = entry[0]["id"].split("/")
+        task_id = entry[0]["id"]
+        if task_id in primary:
+            return -1, primary.index(task_id)
+        task = task_id.split("/")
         # Complete chains to unlock checkpoints. Finish collecting evidence from
         # any early E1 failure without waiting for the formal training matrix.
         return order.index(task[0]), -int(task[-1]) if task[0] == "train" else 0

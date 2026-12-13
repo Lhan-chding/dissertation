@@ -24,6 +24,17 @@ raise SystemExit(stage.drain(Path(sys.argv[1])))"""
 
 
 class SingleSeedTest(unittest.TestCase):
+    def test_b_primary_pairs_precede_each_lane_and_preserve_backfill(self):
+        primary = [f"evaluate/B_VALUES/{parent}/r1/{arm}/24"
+                   for parent in ("b0", "b1") for arm in ("C100", "M50")]
+        other = ["probe/post/11031/T0/08/0/ZERO", "evaluate/A_TIES/b1/r1/ALIGN/24",
+                 "evaluate/B_VALUES/b0/r1/MZERO_L/24", "evaluate/B_VALUES/b1/r1/M50/08"]
+        rows = [({"id": task}, queue.key(task), set()) for task in other + primary[::-1]]
+        for lane in ("0", "1", "extra-0"):
+            ordered = single_seed.lane_order(rows, "lhan-test-" + lane)
+            expected = other[1:] + other[:1] if lane == "extra-0" else other
+            self.assertEqual([row["id"] for row, _, _ in ordered], primary + expected)
+
     def test_cpu_submission_waits_for_gpu_completion_and_runs_once(self):
         with TemporaryDirectory() as name:
             run = Path(name) / "run"
