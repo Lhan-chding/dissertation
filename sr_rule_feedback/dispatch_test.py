@@ -1,0 +1,83 @@
+"""Dependency, recovery, and resource regressions for the fixed study."""
+
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest.mock import patch
+
+from . import dispatch, registry, submit
+from .cache import eligible
+from .common import PLAN, save
+
+
+@unittest.skipUnless((PLAN / "config/runs.csv").is_file(), "set SRRF_PLAN to the study package")
+class ScheduleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.graph = registry.graph()
+        cls.replays = {key for key, j in cls.graph.items() if j["op"] == "replay"}
+
+    def test_full_budget_and_topology(self):
+        jobs = self.graph
+        self.assertEqual(len(jobs), 1930)
+        self.assertEqual(sum(eligible(j) for j in jobs.values()), 52)
+        self.assertEqual(
+            Counter(j["phase"] for j in jobs.values() if j["op"] == "train"),
+            dict(P1=144, P2=176, P3=168, P4=120),
+        )
+        done = set()
+        for _ in range(100):
+            ready = set(k for k, j in jobs.items() if set(j["deps"]) <= done and k not in done)
+            if not ready:
+                break
+            done |= ready
+        self.assertEqual(done, jobs.keys())
+
+    def test_real_branches(self):
+        jobs = self.graph
+        self.assertEqual(jobs["train-B_b0_EARLY-10"]["args"][1], 9)
+        self.assertEqual(jobs["train-A_b1_F62_48-26"]["deps"], ["train-A_b1_F62-24"])
+        self.assertEqual(jobs["eval-DEV-B_b1_C100-12-0"]["deps"], ["restore-B_b1_C100-14"])
+        self.assertEqual(jobs["update-B_b1_M50_pre06_TRUE"]["deps"], ["restore-B_b1_M50-6"])
+        self.assertIn("update-B_b1_M50_pre06_TRUE", jobs["update-B_b1_M50_pre06_X_OFF"]["deps"])
+        self.assertEqual(jobs["measure-B_b1_M50_pre06_X_OFF"]["state"], "B_b1_M50_pre06_X_OFF")
+        self.assertEqual(jobs["eval-MAIN2-A_b0_M50_48-48-3"]["deps"], ["train-A_b0_M50_48-48"])
+
+    def test_replay_and_phase_gates(self):
+        order = sorted(self.graph.items(), key=lambda x: dispatch.priority(x, 0))
+
+        def allowed(done, n):
+            return dict(dispatch.candidates(order, done, set(), n, 0, False))
+
+        self.assertEqual(set(allowed(set(), 2)), self.replays)
+        self.assertFalse(allowed(set(), 1))
+        self.assertTrue(all(j["cards"] == 1 for j in allowed(self.replays, 1).values()))
+        self.assertIn("train-A_b0_P_ON-02", allowed(self.replays, 2))
+        self.assertNotIn("train-A_b0_P_ON-04", allowed(self.replays, 2))
+        self.assertFalse(any(j["phase"] > "P2" for j in allowed(self.replays, 2).values()))
+
+    def test_slurm_replenishment(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as td:
+            root = Path(td)
+            queue = root / "queue"
+            save(root / "DESIGN_FREEZE.json", {})
+            save(queue / "plan.json", self.graph)
+            for name in self.replays:
+                save(queue / "done" / (name + ".json"), {})
+            listing = f"{submit.PREFIX}0|{root.parent}|gres/gpu:pro6000:2|{submit.QOS}|344\n"
+            with (
+                patch.object(submit, "RUN", root),
+                patch.object(submit, "Q", queue),
+                patch.object(submit.subprocess, "check_output", return_value=listing),
+                patch.object(submit.subprocess, "run") as sbatch,
+            ):
+                sbatch.side_effect = [
+                    unittest.mock.Mock(returncode=0, stdout=str(i)) for i in range(3)
+                ]
+                self.assertEqual(len(submit.submit(full=True)), 4)
+                commands = [c.args[0] for c in sbatch.call_args_list]
+                self.assertEqual(
+                    [next(x for x in c if x.startswith("--gres=")) for c in commands],
+                    ["--gres=gpu:pro6000:2"] * 2 + ["--gres=gpu:pro6000:1"],
+                )

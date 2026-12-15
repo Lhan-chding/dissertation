@@ -1,0 +1,272 @@
+"""One shared queue, one worker per Slurm allocation, one fresh interpreter per task."""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections import Counter
+
+from .common import RUN, read, require, save, sha
+from .registry import Q, state_path
+
+
+def run_task(job):
+    op = job["op"]
+    if op in {"replay", "train", "restore"}:
+        from . import train
+
+        if op == "replay":
+            proof = train.replay(*job["args"])
+            require(
+                proof["status"] == "EXACT"
+                and (job["args"] != ["A", "b0", "M50"] or proof["restart"]["identical"]),
+                "First update or restart differs",
+            )
+            return proof
+        if op == "restore":
+            return {"state": str(train.restore(*job["args"]))}
+        marker = train.segment(*job["args"])
+        require(marker["step"] == job["args"][-1], "Uncommitted segment")
+        return marker
+    key = job["state"]
+    path = RUN / "mechanism/e1" / key / "state.pt" if isinstance(key, str) else state_path(*key)
+    row = job["row"]
+    if op == "eval":
+        from . import evaluate
+
+        receipt = evaluate.execute(row, path, job["shard"], job["shards"])
+        require(receipt["count"] * job["shards"] == int(row["answers"]), "Incomplete shard")
+        return receipt
+    from . import mechanism
+
+    result = {"update": mechanism.update, "e0": mechanism.e0, "e1": mechanism.e1}[op](row, path)
+    return {k: v for k, v in result.items() if k not in ("rows", "paired", "groups")}
+
+
+def names(sub):
+    return {p.stem for p in (Q / sub).glob("*.json")}
+
+
+def priority(item, lane):
+    name, unit = item
+    op = unit["op"]
+    if op == "replay":
+        return (
+            0,
+            [
+                "A_b0_M50",
+                "B_b1_M50",
+                "A_b1_M50",
+                "B_b0_M50",
+                "B_b1_MZERO_L",
+                "A_b0_MZERO_L",
+                "A_b1_MZERO_L",
+                "B_b0_MZERO_L",
+            ].index(name[7:]),
+        )
+    # Two training lanes and one flexible lane. Finish paths to unlock their endpoints.
+    order = ("restore", "update", "train") if lane == 2 else ("train", "restore", "update")
+    if unit["cards"] == 2:
+        if op == "train":
+            arm, _, step = unit["args"]
+            rank = ["P_ON", "P_OFF", "F33", "F61", "F06"]
+            label = arm.split("_", 2)[2]
+            return (
+                1,
+                order.index(op),
+                unit["phase"],
+                -step,
+                rank.index(label) if label in rank else 5,
+                arm,
+            )
+        if op == "restore":
+            return (1, order.index(op), unit["args"][-1], name)
+        return (1, order.index(op), unit["row"]["branch"] != "TRUE", name)
+    panel = unit["row"].get("panel", op)
+    rank = ["DEV", "MAIN2", "e1", "E1_FREE", "e0", "ALIAS", "MAP_ONLY", "BRIDGE_96", "BRIDGE_32"]
+    return (2, unit["phase"], rank.index(panel), unit.get("shard", 0), name)
+
+
+def candidates(ordered, done, failed, n, lane, phase2):
+    replay = {k for k, j in ordered if j["op"] == "replay"}
+    ready = replay <= done
+    for name, j in ordered:
+        if name in done or name in failed or j["cards"] > n or not set(j["deps"]) <= done:
+            continue
+        if not ready and name not in replay:
+            continue
+        if j["phase"] > "P2" and not phase2:
+            continue
+        yield name, j
+
+
+def claim(name, unit, cards):
+    lock = (Q / "locks" / name).open("a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    if any((Q / sub / (name + ".json")).exists() for sub in ("done", "failed")):
+        lock.close()
+        return None
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=",".join(cards))
+    start = time.time()
+    log = Q / "logs" / f"{name}-{int(start)}.log"
+    with log.open("a") as stream:
+        proc = subprocess.Popen(
+            [sys.executable, "-u", "-B", "-m", "sr_rule_feedback.dispatch", name],
+            env=env,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            pass_fds=(lock.fileno(),),
+        )
+    print("START", name, cards, log, flush=True)
+    return proc, lock, cards, start, log
+
+
+def collect(active, stopping):
+    for name, (proc, lock, _, start, log) in list(active.items()):
+        rc = proc.poll()
+        if rc is None:
+            continue
+        complete = (Q / "done" / f"{name}.json").exists()
+        if not complete and not stopping:
+            proof = dict(
+                task=name,
+                rc=rc,
+                log=str(log),
+                start=start,
+                end=time.time(),
+                job=os.environ["SLURM_JOB_ID"],
+            )
+            save(Q / "failures" / f"{name}.{time.time_ns()}.json", proof)
+            if len(list((Q / "failures").glob(f"{name}.*.json"))) >= 2:
+                save(Q / "failed" / f"{name}.json", proof)
+        print("DONE" if complete else "INTERRUPTED" if stopping else "ERROR", name, rc, flush=True)
+        lock.close()
+        del active[name]
+
+
+def worker(jobs):
+    lane = int(os.environ["SLURM_JOB_NAME"].split("-")[-1])
+    job_id = os.environ["SLURM_JOB_ID"]
+    cards = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
+    require(
+        len(cards) == len(set(cards)) == (1 if lane == 3 else 2) and all(cards), "GPU assignment"
+    )
+    order = sorted(jobs.items(), key=lambda item: priority(item, lane))
+    active, stopping = {}, []
+    for sig in (signal.SIGUSR1, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda number, frame: stopping.append(number))
+    heartbeat = Q / "workers" / f"{job_id}.json"
+    device = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+        text=True,
+    ).splitlines()
+    last = 0
+    from .continuation import maintain, requeue
+
+    try:
+        while not stopping:
+            collect(active, False)
+            free = [c for c in cards if all(c not in a[2] for a in active.values())]
+            now = time.time()
+            if free:
+                done, failed = names("done"), names("failed")
+                phase2 = maintain(jobs, done, failed)
+                for name, unit in candidates(order, done, failed, len(free), lane, phase2):
+                    if unit["cards"] > len(free):
+                        continue
+                    group = free[: unit["cards"]]
+                    task = claim(name, unit, group)
+                    if task:
+                        active[name] = task
+                        free = free[len(group) :]
+                        last = 0
+                    if not free:
+                        break
+                if not active:
+                    print(
+                        "No unclaimed work",
+                        len(done),
+                        "complete,",
+                        len(failed),
+                        "failed",
+                        flush=True,
+                    )
+                    break
+            if now - last > 50:
+                save(
+                    heartbeat,
+                    dict(
+                        time=now,
+                        job=job_id,
+                        host=socket.gethostname(),
+                        device=device,
+                        active={
+                            k: dict(pid=p.pid, cards=c, start=s, log=str(log))
+                            for k, (p, _, c, s, log) in active.items()
+                        },
+                    ),
+                )
+                last = now
+            time.sleep(5)
+    finally:
+        for proc, *_ in active.values():
+            if proc.poll() is None:
+                proc.terminate()
+        for proc, *_ in active.values():
+            try:
+                proc.wait(30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        collect(active, True)
+        save(heartbeat, dict(time=time.time(), job=job_id, active={}, stopped=True))
+    if signal.SIGUSR1 in stopping:
+        requeue(job_id, "walltime")
+
+
+def main():
+    freeze = read(RUN / "DESIGN_FREEZE.json")
+    plan = Q / "plan.json"
+    action = sys.argv[1]
+    jobs = read(plan)
+    if action == "worker":
+        require(sha(plan) == freeze["inputs"]["queue/plan.json"], "Queue has changed")
+        try:
+            worker(jobs)
+        except (OSError, subprocess.SubprocessError) as error:
+            from .continuation import requeue
+
+            print("Controller error", repr(error), flush=True)
+            requeue(os.environ["SLURM_JOB_ID"], "controller")
+    elif action == "status":
+        done = names("done")
+        print(Counter(jobs[k]["op"] for k in done), "failed", names("failed"))
+    else:
+        unit = jobs[action]
+        start = time.time()
+        result = run_task(unit)
+        save(
+            Q / "done" / f"{action}.json",
+            dict(
+                task=action,
+                start=start,
+                end=time.time(),
+                job=os.environ["SLURM_JOB_ID"],
+                host=socket.gethostname(),
+                result=result,
+            ),
+            immutable=True,
+        )
+
+
+if __name__ == "__main__":
+    main()
