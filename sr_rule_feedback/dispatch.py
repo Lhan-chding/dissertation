@@ -99,7 +99,14 @@ def candidates(ordered, done, failed, n, lane, phase2):
         if name in done or name in failed or j["cards"] > n or not set(j["deps"]) <= done:
             continue
         if not ready and name not in replay:
-            continue
+            # The seventh card can independently evaluate immutable historical
+            # MAIN2 checkpoints, but only after that exact lineage passed replay.
+            if lane != 3 or j["op"] != "eval" or j["row"]["panel"] != "MAIN2":
+                continue
+            task, parent, arm, step = j["state"]
+            proof = f"replay-{task}_{parent}_{arm}"
+            if step != 24 or proof not in replay or proof not in done:
+                continue
         if j["phase"] > "P2" and not phase2:
             continue
         yield name, j

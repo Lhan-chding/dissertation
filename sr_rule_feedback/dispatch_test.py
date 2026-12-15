@@ -57,6 +57,14 @@ class ScheduleTests(unittest.TestCase):
         self.assertNotIn("train-A_b0_P_ON-04", allowed(self.replays, 2))
         self.assertFalse(any(j["phase"] > "P2" for j in allowed(self.replays, 2).values()))
 
+    def test_early_seventh_card_only_evaluates_matched_immutable_history(self):
+        order = list(self.graph.items())
+        passed = {"replay-B_b1_M50"}
+        early = dict(dispatch.candidates(order, passed, set(), 1, 3, False))
+        self.assertEqual(set(early), {f"eval-MAIN2-B_b1_M50-24-{i}" for i in range(4)})
+        self.assertFalse(dict(dispatch.candidates(order, passed, set(), 1, 0, False)))
+        self.assertFalse(dict(dispatch.candidates(order, set(), set(), 1, 3, False)))
+
     def test_slurm_replenishment(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as td:
             root = Path(td)
