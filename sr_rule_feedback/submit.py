@@ -11,6 +11,9 @@ from .registry import Q
 
 PREFIX = "lhan-srrf-gpu-"
 QOS = "soujanya-poria-startfund-2026-03"
+# Repeated non-finite gradient failures in both SR-RULE runs on this node.
+# Restrict only this campaign's two-GPU allocations that run backward passes.
+EXCLUDE_BACKWARD = "gpu-pro6000-11"
 
 
 def submit(full=False):
@@ -58,6 +61,7 @@ def submit(full=False):
                 "--job-name=" + PREFIX + str(lane),
                 "--nodes=1",
                 "--ntasks=1",
+                *([f"--exclude={EXCLUDE_BACKWARD}"] if n == 2 else []),
                 f"--gres=gpu:pro6000:{n}",
                 f"--cpus-per-task={4 * n}",
                 f"--mem={33 * n}G",

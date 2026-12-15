@@ -112,6 +112,31 @@ def candidates(ordered, done, failed, n, lane, phase2):
         yield name, j
 
 
+def route_retries(eligible, host):
+    """Prefer a different host for a retry without stranding work on a lone worker."""
+    items = list(eligible)
+    pending = {name for name, _ in items}
+    previous = {}
+    now = time.time()
+    for path in sorted((Q / "failures").glob("*.json")):
+        name = path.name.rsplit(".", 2)[0]
+        if name in pending:
+            previous[name] = read(path)
+
+    def rank(item):
+        name, unit = item
+        last = previous.get(name, {})
+        # Keep paired slots available for paired work. Preserve the ordinary
+        # order within each class, including all replay and phase gates.
+        priority = 0
+        if last.get("host"):
+            local = last["host"] == host
+            priority = 1 if local and now - last["end"] < 5400 else -1
+        return -unit["cards"], priority
+
+    return sorted(items, key=rank) if previous else items
+
+
 def claim(name, unit, cards):
     lock = (Q / "locks" / name).open("a+")
     try:
@@ -151,6 +176,7 @@ def collect(active, stopping):
                 start=start,
                 end=time.time(),
                 job=os.environ["SLURM_JOB_ID"],
+                host=socket.gethostname(),
             )
             save(Q / "failures" / f"{name}.{time.time_ns()}.json", proof)
             if len(list((Q / "failures").glob(f"{name}.*.json"))) >= 2:
@@ -187,7 +213,8 @@ def worker(jobs):
             if free:
                 done, failed = names("done"), names("failed")
                 phase2 = maintain(jobs, done, failed)
-                for name, unit in candidates(order, done, failed, len(free), lane, phase2):
+                eligible = candidates(order, done, failed, len(free), lane, phase2)
+                for name, unit in route_retries(eligible, socket.gethostname()):
                     if unit["cards"] > len(free):
                         continue
                     group = free[: unit["cards"]]

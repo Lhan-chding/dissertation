@@ -65,6 +65,28 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(dict(dispatch.candidates(order, passed, set(), 1, 0, False)))
         self.assertFalse(dict(dispatch.candidates(order, set(), set(), 1, 3, False)))
 
+    def test_retry_prefers_another_host_without_bypassing_replay(self):
+        retry = "replay-A_b1_M50"
+        other = "replay-B_b0_M50"
+        done = self.replays - {retry, other}
+        order = list(self.graph.items())
+        eligible = list(dispatch.candidates(order, done, set(), 2, 0, False))
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(dispatch, "Q", Path(td)),
+            patch.object(dispatch.time, "time", return_value=200) as clock,
+        ):
+            save(Path(td) / "failures" / f"{retry}.123.json", dict(host="node-a", end=150))
+            local = dispatch.route_retries(eligible, "node-a")
+            remote = dispatch.route_retries(eligible, "node-b")
+            self.assertEqual([k for k, _ in local], [other, retry])
+            self.assertEqual([k for k, _ in remote], [retry, other])
+            self.assertEqual(dispatch.route_retries(local[1:], "node-a"), local[1:])
+            isolated = dispatch.candidates(order, done, {retry}, 2, 0, False)
+            self.assertEqual(dispatch.route_retries(isolated, "node-b"), local[:1])
+            clock.return_value = 5600
+            self.assertEqual(dispatch.route_retries(eligible, "node-a"), remote)
+
     def test_slurm_replenishment(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as td:
             root = Path(td)
@@ -85,6 +107,9 @@ class ScheduleTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(submit.submit(full=True)), 4)
                 commands = [c.args[0] for c in sbatch.call_args_list]
+                self.assertEqual(
+                    ["--exclude=gpu-pro6000-11" in cmd for cmd in commands], [True, True, False]
+                )
                 self.assertEqual(
                     [next(x for x in c if x.startswith("--gres=")) for c in commands],
                     ["--gres=gpu:pro6000:2"] * 2 + ["--gres=gpu:pro6000:1"],
