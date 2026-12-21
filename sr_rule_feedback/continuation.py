@@ -82,7 +82,7 @@ def maintain(jobs, done, failed):
                         dict(time=now, failed=sorted(failed), blocked=sorted(blocked)),
                     )
                 elif jobs.keys() <= done:
-                    schedule("FINAL")
+                    schedule("SCOPED" if (RUN / "SCHEDULING.json").exists() else "FINAL")
             # Only ask Slurm for a full pool if enough work is immediately runnable.
             # In particular, a lone unclaimed replay cannot use three allocations.
             elif (passed and len(ready) >= 8) or (not passed and len(ready) >= 3 and not changed):

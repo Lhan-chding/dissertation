@@ -13,6 +13,24 @@ from pathlib import Path
 from .common import OLD, PLAN, RUN, read, require, save, sha
 from .plots import plots, table
 from .registry import Q
+from .scheduling import scoped_jobs
+
+
+def check_scope(summary, jobs, run):
+    """Every missing endpoint must be an explicitly deferred, unsharded diagnostic."""
+    deferred = jobs.keys() - scoped_jobs(jobs, run).keys()
+    missing = {
+        f"eval-{r['panel']}-{r['task']}_{r['parent']}_{r['arm']}-{r['step']:02d}-0"
+        for r in summary["endpoints"]
+        if r["status"] != "complete"
+    }
+    require(
+        deferred
+        and missing <= deferred
+        and summary["complete_endpoints"] == 690 - len(missing)
+        and summary["answers"] == 206720 - sum(int(jobs[k]["row"]["answers"]) for k in missing),
+        "Unexpected omissions in scoped delivery",
+    )
 
 
 def claims(out):
@@ -172,12 +190,17 @@ def report(stage):
     summary = read(behavior / "BEHAVIOR.json")
     training = read(out / "process_status.json")
     mech = read(out / "MECHANISM_STATUS.json")
-    if not partial:
+    if stage == "SCOPED":
+        check_scope(summary, read(Q / "plan.json"), RUN)
+    if not partial or stage == "SCOPED":
         require(
             training["complete"]
             and training["new_steps"] == 1216
             and mech["complete"]
-            and summary["status"] == "COMPLETE"
+            and summary["status"]
+            == ("PARTIAL" if summary["complete_endpoints"] < 690 else "COMPLETE")
+            and (partial or summary["status"] == "COMPLETE")
+            and summary["main2_endpoints"] == 72
             and summary["main2_roots"] == 18432
             and summary["main2_contrasts"] == 138,
             "Missing mandatory study results",
@@ -187,6 +210,20 @@ def report(stage):
     body += f"\n\n## 执行范围\n\n正式训练已提交 {training['new_steps']}/1216 步。新采样 {training['new_draws']} 条，复用 {training['reused_draws']} 条。已完成 {summary['complete_endpoints']}/690 个评估单元，其中新生成 {summary['generated']} 条、复用 {summary['reused']} 条。缺项与原始索引分别见 BEHAVIOR.json、MECHANISM_STATUS.json、runs_completed.csv 和 behavior_index.csv。\n"
     if partial:
         body += "本阶段的统计仅使用完整端点。没有填补缺失的回答或对比。\n"
+    if (RUN / "SCHEDULING.json").exists():
+        omitted = set(read(RUN / "SCHEDULING.json")["deferred"])
+        extra = sum(
+            r["status"] == "complete"
+            and f"eval-{r['panel']}-{r['task']}_{r['parent']}_{r['arm']}-{r['step']:02d}-0"
+            in omitted
+            for r in summary["endpoints"]
+        )
+        body += (
+            f"泛化测试已缩减。原定暂缓 {len(omitted)} 个端点。其中旧作业完成 {extra} 个。"
+            "所有已完成对照均保留。详见 run/SCHEDULING.json。\n"
+        )
+    if stage == "SCOPED":
+        title = "缩减泛化测试后的实验结果"
     name = "STATUS_zh.md" if partial else "RESULTS_REPORT_zh.md"
     (behavior / name).write_text(f"# SR-RULE 反馈{title}\n\n" + body)
     plots(behavior, behavior / "figures", out)
@@ -247,7 +284,7 @@ def report(stage):
 
 def main():
     stage = sys.argv[1]
-    require(stage in ("P2", "FINAL", "PREVIEW"), "Unknown milestone")
+    require(stage in ("P2", "FINAL", "PREVIEW", "SCOPED"), "Unknown milestone")
     with (Q / "report.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for module, args in [

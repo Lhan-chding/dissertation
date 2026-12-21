@@ -10,6 +10,7 @@ from statistics import median
 
 from .common import RUN, read, save
 from .registry import Q
+from .scheduling import scoped_jobs
 from .submit import QOS
 
 ZONE = timezone(timedelta(hours=8))
@@ -21,6 +22,9 @@ def update(jobs, done, failed, *, force=False):
         return
     with (Q / "status.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if (RUN / "SCHEDULING.json").exists():
+            jobs = scoped_jobs(read(Q / "plan.json"), RUN)
+            done, failed = done & jobs.keys(), failed & jobs.keys()
         counts = Counter(jobs[k]["op"] for k in done)
         planned = Counter(j["op"] for j in jobs.values())
         data = read(RUN / "ASSET_AUDIT.json")
@@ -78,6 +82,12 @@ def update(jobs, done, failed, *, force=False):
             "训练按完成的两步任务统计。中断后从最新单步 COMMIT 和完整 G8 缓存恢复。评估按已持久化的请求键续跑。",
             f"技术失败记录 {retry_count} 次，重试后隔离 {len(failed)} 项。",
         ]
+        if (RUN / "SCHEDULING.json").exists():
+            omitted = read(RUN / "SCHEDULING.json")["deferred"]
+            extra = sum((Q / "done" / f"{k}.json").exists() for k in omitted)
+            lines.append(
+                f"按调整后范围统计。另有 {extra} 个已完成对照。暂缓 {len(omitted) - extra} 个。"
+            )
         if failed:
             lines.extend(["", *(f"- {k}" for k in sorted(failed))])
         if timings:

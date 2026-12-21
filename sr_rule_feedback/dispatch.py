@@ -13,6 +13,7 @@ from collections import Counter
 
 from .common import RUN, read, require, save, sha
 from .registry import Q, state_path
+from .scheduling import priority_group, scoped_jobs
 
 
 def run_task(job):
@@ -89,7 +90,12 @@ def priority(item, lane):
         return (1, order.index(op), unit["row"]["branch"] != "TRUE", name)
     panel = unit["row"].get("panel", op)
     rank = ["DEV", "MAIN2", "e1", "E1_FREE", "e0", "ALIAS", "MAP_ONLY", "BRIDGE_96", "BRIDGE_32"]
-    return (2, unit["phase"], rank.index(panel), unit.get("shard", 0), name)
+    group = priority_group(unit)
+    # The single-card allocation starts with E1. Paired allocations work through
+    # each H2 stratum for both parents. All lanes backfill from the other queue.
+    if lane == 3 and group <= 2:
+        group = {0: 2, 1: 0, 2: 1}[group]
+    return (2, group, unit["phase"], rank.index(panel), unit.get("shard", 0), name)
 
 
 def candidates(ordered, done, failed, n, lane, phase2):
@@ -187,6 +193,9 @@ def collect(active, stopping):
 
 
 def worker(jobs):
+    scoped = scoped_jobs(jobs, RUN)
+    policy = "H2_E1" if scoped is not jobs else "full"
+    jobs = scoped
     lane = int(os.environ["SLURM_JOB_NAME"].split("-")[-1])
     job_id = os.environ["SLURM_JOB_ID"]
     cards = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
@@ -211,7 +220,7 @@ def worker(jobs):
             free = [c for c in cards if all(c not in a[2] for a in active.values())]
             now = time.time()
             if free:
-                done, failed = names("done"), names("failed")
+                done, failed = names("done") & jobs.keys(), names("failed") & jobs.keys()
                 phase2 = maintain(jobs, done, failed)
                 eligible = candidates(order, done, failed, len(free), lane, phase2)
                 for name, unit in route_retries(eligible, socket.gethostname()):
@@ -241,6 +250,7 @@ def worker(jobs):
                     dict(
                         time=now,
                         job=job_id,
+                        policy=policy,
                         host=socket.gethostname(),
                         device=device,
                         active={
@@ -286,6 +296,13 @@ def main():
         print(Counter(jobs[k]["op"] for k in done), "failed", names("failed"))
     else:
         unit = jobs[action]
+        if (RUN / "SCHEDULING.json").exists() and unit["cards"] == 1:
+            from .transition import ensure
+
+            try:
+                ensure()
+            except (OSError, ValueError) as error:
+                print("Transition deferred", repr(error), flush=True)
         start = time.time()
         result = run_task(unit)
         save(
