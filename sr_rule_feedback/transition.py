@@ -17,6 +17,9 @@ def reservations(jobs, remaining, deferred):
     core = {k for k in remaining if priority_group(jobs[k]) < 3}
     if len(core) >= 8:
         return remaining - core
+    main = {k for k in remaining if jobs[k]["op"] == "eval" and jobs[k]["row"]["panel"] == "MAIN2"}
+    if len(core | main) >= 8:
+        return remaining - core - main
     normal = {k for k in remaining if priority_group(jobs[k]) == 3}
     if len(normal) >= 8:
         return remaining - core - normal
@@ -51,17 +54,17 @@ def legacy_workers(policy):
 
 
 def ensure():
-    """One CPU helper per allocation during handover, independent of the SSH client."""
+    """One shared coordinator for legacy controllers still using DEV-first order."""
     job = os.environ["SLURM_JOB_ID"]
     require(job.isdecimal(), "Invalid allocation")
-    with (Q / f"transition-{job}.lock").open("a+") as lock:
+    with (Q / "transition-parallel.lock").open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
         if not legacy_workers(read(RUN / "SCHEDULING.json")):
             return
-        with (Q / "logs" / f"transition-{job}.log").open("a") as log:
+        with (Q / "logs" / f"transition-parallel-{job}.log").open("a") as log:
             # Only the leadership lock survives exec. Never inherit a task lock.
             subprocess.Popen(
                 [sys.executable, "-B", "-m", "sr_rule_feedback.transition", str(os.getppid())],
@@ -80,17 +83,32 @@ def main():
     require(deferred and policy["legacy_workers"], "No transition needed")
     controller = Path("/proc") / str(int(sys.argv[1]))
     held = {}
-    marker = Q / f"transition-{os.environ['SLURM_JOB_ID']}.json"
+    marker = Q / "transition-parallel.json"
     try:
         while controller.exists():
             ids = legacy_workers(policy)
             if not ids:
                 break
-            remaining = {k for k, j in jobs.items() if j["phase"] <= "P2" and j["cards"] == 1}
-            for sub in ("done", "failed"):
-                remaining.difference_update(p.stem for p in (Q / sub).glob("*.json"))
+            done = {p.stem for p in (Q / "done").glob("*.json")}
+            remaining = {
+                k
+                for k, j in jobs.items()
+                if j["phase"] <= "P2"
+                and j["cards"] == 1
+                and k not in done
+                and set(j["deps"]) <= done
+            }
+            remaining.difference_update(p.stem for p in (Q / "failed").glob("*.json"))
             reserve(held, reservations(jobs, remaining, deferred), Q / "locks")
-            save(marker, dict(time=time.time(), legacy=sorted(ids), reserved=len(held)))
+            save(
+                marker,
+                dict(
+                    time=time.time(),
+                    legacy=sorted(ids),
+                    reserved=len(held),
+                    job=os.environ["SLURM_JOB_ID"],
+                ),
+            )
             time.sleep(45)
     finally:
         reserve(held, set(), Q / "locks")

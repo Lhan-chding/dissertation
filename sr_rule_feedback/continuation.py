@@ -32,7 +32,9 @@ def snapshot(jobs, done, failed):
         return False, False, replay - blocked, blocked
     early = {k for k in incomplete if jobs[k]["phase"] <= "P2"}
     later = not (early - blocked)
-    remaining = (incomplete if later else early) - blocked
+    # P2 is a reporting milestone. Independent training and its downstream
+    # measurements can run while earlier diagnostics are still in flight.
+    remaining = incomplete - blocked
     ready = {k for k in remaining if set(jobs[k]["deps"]) <= done}
     return True, later, ready, blocked
 

@@ -30,7 +30,7 @@ class SchedulingTests(unittest.TestCase):
     def test_h2_and_e1_first_with_cross_lane_backfill(self):
         for lane in range(4):
             order = sorted(self.jobs.items(), key=lambda item: dispatch.priority(item, lane))
-            ready = list(dispatch.candidates(order, self.done, set(), 1, lane, False))
+            ready = list(dispatch.candidates(order, self.done, set(), 1, lane))
             groups = [priority_group(j) for k, j in ready]
             sizes = Counter(groups)
             self.assertEqual([sizes[i] for i in range(3)], [24, 168, 168])
@@ -55,6 +55,17 @@ class SchedulingTests(unittest.TestCase):
         remaining = {k for k, j in self.jobs.items() if j["phase"] <= "P2"} - self.done
         wanted = reservations(self.jobs, remaining, self.deferred)
         self.assertEqual({priority_group(self.jobs[k]) for k in remaining - wanted}, {0, 1, 2})
+        after_e1 = {k for k in remaining if priority_group(self.jobs[k]) >= 3}
+        main = after_e1 - reservations(self.jobs, after_e1, self.deferred)
+        self.assertEqual(len(main), 168)
+        self.assertTrue(all(k.startswith("eval-MAIN2-") for k in main))
+        tail = after_e1 - main | set(sorted(main)[:7])
+        self.assertTrue(
+            any(
+                k.startswith("eval-DEV-")
+                for k in tail - reservations(self.jobs, tail, self.deferred)
+            )
+        )
         self.assertEqual(reservations(self.jobs, self.deferred, self.deferred), self.deferred)
         held = {}
         one = {next(iter(wanted))}

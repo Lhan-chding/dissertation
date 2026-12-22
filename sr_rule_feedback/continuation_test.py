@@ -59,6 +59,22 @@ class ContinuationTests(unittest.TestCase):
         self.assertFalse(c.snapshot(self.jobs, set(), self.initial)[0])
         self.assertFalse(c.snapshot(self.jobs, set(), self.initial)[2])
 
+    def test_parallel_work_does_not_publish_early_or_change_p2_counts(self):
+        diagnostics = {k for k in self.early if self.jobs[k]["cards"] == 1}
+        done = self.early - diagnostics
+        _, milestone, ready, _ = c.snapshot(self.jobs, done, set())
+        self.assertFalse(milestone)
+        self.assertIn("train-A_b0_F62-02", ready)
+        self.assertNotIn("train-A_b0_F62_48-26", ready)
+        self.assertTrue(ready & diagnostics)
+        done.add("train-A_b0_F62-02")
+        self.assertFalse(c.maintain(self.jobs, done, set()))
+        self.report.assert_not_called()
+        self.assertFalse((self.root / "P2_STATUS.json").exists())
+        self.assertTrue(c.maintain(self.jobs, done | diagnostics, set()))
+        self.report.assert_called_once_with("P2")
+        self.assertEqual(read(self.root / "P2_STATUS.json")["updates"], 640)
+
     def test_walltime_and_rpc_retry(self):
         with (
             patch.object(

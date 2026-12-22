@@ -77,6 +77,16 @@ def priority(item, lane):
             arm, _, step = unit["args"]
             rank = ["P_ON", "P_OFF", "F33", "F61", "F06"]
             label = arm.split("_", 2)[2]
+            if unit["phase"] in ("P3", "P4"):
+                # First unlock both F62 continuations. The flexible lane then
+                # builds their matched 48-step controls while the others scan.
+                scans = ["D25", "D00", "D100", "I25", "I75", "I00"]
+                controls = ["A_M50_48", "A_MZERO_L_48"]
+                rank = ["F62", "F62_48"]
+                rank.extend(controls + scans if lane == 2 else scans + controls)
+                rank.extend(["B_M50_48", "B_F61_48"])
+                key = f"{arm[0]}_{label}" if label.endswith("_48") and label != "F62_48" else label
+                return (1, order.index(op), "P3", rank.index(key), -step, arm)
             return (
                 1,
                 order.index(op),
@@ -89,16 +99,17 @@ def priority(item, lane):
             return (1, order.index(op), unit["args"][-1], name)
         return (1, order.index(op), unit["row"]["branch"] != "TRUE", name)
     panel = unit["row"].get("panel", op)
-    rank = ["DEV", "MAIN2", "e1", "E1_FREE", "e0", "ALIAS", "MAP_ONLY", "BRIDGE_96", "BRIDGE_32"]
+    rank = ["MAIN2", "DEV", "e0", "BRIDGE_96", "BRIDGE_32", "ALIAS", "MAP_ONLY", "e1", "E1_FREE"]
     group = priority_group(unit)
     # The single-card allocation starts with E1. Paired allocations work through
     # each H2 stratum for both parents. All lanes backfill from the other queue.
     if lane == 3 and group <= 2:
         group = {0: 2, 1: 0, 2: 1}[group]
-    return (2, group, unit["phase"], rank.index(panel), unit.get("shard", 0), name)
+    # Prioritize complete independent comparisons over bridge diagnostics.
+    return (2, group, rank.index(panel), unit["phase"], unit.get("shard", 0), name)
 
 
-def candidates(ordered, done, failed, n, lane, phase2):
+def candidates(ordered, done, failed, n, lane):
     replay = {k for k, j in ordered if j["op"] == "replay"}
     ready = replay <= done
     for name, j in ordered:
@@ -113,8 +124,6 @@ def candidates(ordered, done, failed, n, lane, phase2):
             proof = f"replay-{task}_{parent}_{arm}"
             if step != 24 or proof not in replay or proof not in done:
                 continue
-        if j["phase"] > "P2" and not phase2:
-            continue
         yield name, j
 
 
@@ -221,8 +230,8 @@ def worker(jobs):
             now = time.time()
             if free:
                 done, failed = names("done") & jobs.keys(), names("failed") & jobs.keys()
-                phase2 = maintain(jobs, done, failed)
-                eligible = candidates(order, done, failed, len(free), lane, phase2)
+                maintain(jobs, done, failed)
+                eligible = candidates(order, done, failed, len(free), lane)
                 for name, unit in route_retries(eligible, socket.gethostname()):
                     if unit["cards"] > len(free):
                         continue
