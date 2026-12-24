@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
-from . import continuation, dispatch
+from . import continuation, dispatch, transition
 from .common import PLAN, save
 from .delivery import check_scope
 from .registry import graph
@@ -50,6 +50,33 @@ class SchedulingTests(unittest.TestCase):
         save(self.policy, dict(policy="H2_E1", deferred=["eval-MAIN2-A_b0_J_BI-24-0"]))
         with self.assertRaises(ValueError):
             scoped_jobs(self.jobs, self.root)
+
+    def test_pair48_only_reserves_other_main_shards_while_both_cards_are_needed(self):
+        targets = sorted(transition.PAIR48)
+        self.assertEqual(len(targets), 16)
+        save(self.root / "plan.json", self.jobs)
+        (self.root / "locks").mkdir()
+        held = {}
+        self.addCleanup(reserve, held, set(), self.root / "locks")
+        lane = "lhan-srrf-gpu-2"
+        with patch.multiple(transition, Q=self.root, RUN=self.root, _pair_locks=held):
+            transition.reserve_pair48(targets[0], lane)
+            self.assertFalse(held)
+            for key in targets:
+                for dep in self.jobs[key]["deps"]:
+                    save(self.root / "done" / (dep + ".json"), {})
+            transition.reserve_pair48(targets[0], "lhan-srrf-gpu-1")
+            transition.reserve_pair48("eval-MAIN2-A_b0_D25-24-0", lane)
+            self.assertFalse(held)
+            transition.reserve_pair48(targets[0], lane)
+            self.assertEqual(
+                set(held), {k for k in self.jobs if k.startswith("eval-MAIN2-")} - set(targets)
+            )
+            reserve(held, set(), self.root / "locks")
+            for key in targets[:-2]:
+                save(self.root / "done" / (key + ".json"), {})
+            transition.reserve_pair48(targets[-1], lane)
+            self.assertFalse(held)
 
     def test_transition_does_not_block_core_or_steal_running_locks(self):
         remaining = {k for k, j in self.jobs.items() if j["phase"] <= "P2"} - self.done

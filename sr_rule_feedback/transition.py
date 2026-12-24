@@ -53,10 +53,41 @@ def legacy_workers(policy):
     return live
 
 
+PAIR48 = frozenset(
+    f"eval-MAIN2-A_{parent}_{arm}_48-48-{shard}"
+    for parent in ("b0", "b1")
+    for arm in ("F62", "M50")
+    for shard in range(4)
+)
+_pair_locks = {}
+
+
+def reserve_pair48(action, lane):
+    """Keep the next free card on the paired MAIN2 endpoints in cached workers."""
+    if lane != "lhan-srrf-gpu-2" or action not in PAIR48:
+        return
+    jobs = scoped_jobs(read(Q / "plan.json"), RUN)
+    done = {p.stem for p in (Q / "done").glob("*.json")}
+    failed = {p.stem for p in (Q / "failed").glob("*.json")}
+    remaining = (PAIR48 & jobs.keys()) - done - failed
+    if len(remaining) <= 2 or any(not set(jobs[k]["deps"]) <= done for k in remaining):
+        return
+    # Both evaluators share these locks. The OS releases them on process exit,
+    # even after an interruption. Never reserve a training task.
+    other = {
+        k
+        for k in jobs.keys() - done - failed - PAIR48
+        if jobs[k]["op"] == "eval" and jobs[k]["row"]["panel"] == "MAIN2"
+    }
+    reserve(_pair_locks, other, Q / "locks")
+    print("MAIN2 A48 priority", action, len(remaining), len(_pair_locks), flush=True)
+
+
 def ensure():
     """One shared coordinator for legacy controllers still using DEV-first order."""
     job = os.environ["SLURM_JOB_ID"]
     require(job.isdecimal(), "Invalid allocation")
+    reserve_pair48(sys.argv[1], os.environ.get("SLURM_JOB_NAME"))
     with (Q / "transition-parallel.lock").open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
