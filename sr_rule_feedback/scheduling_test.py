@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
-from . import continuation, dispatch, transition
+from . import continuation, dispatch, morning, transition
 from .common import PLAN, save
 from .delivery import check_scope
 from .registry import graph
@@ -107,6 +107,68 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(set(peer), one)
         reserve(peer, set(), self.root)
         reserve(held, set(), self.root)
+
+    def test_morning_order_on_cached_workers_and_expiry(self):
+        order = morning.targets()
+        for cards, names in order.items():
+            self.assertEqual(len(names), len(set(names)))
+            for key in names:
+                self.assertEqual(self.jobs[key]["cards"], cards)
+        done = self.done | {"train-A_b0_MZERO_L_48-48", "train-A_b0_D100-08"}
+        held, wave = morning.reservations(self.jobs, order, done, set(), set())
+        self.assertEqual(wave[2], ["train-A_b0_I25-02", "train-A_b0_I75-02"])
+        self.assertEqual(wave[1], ["eval-DEV-A_b0_MZERO_L_48-48-0"])
+        self.assertIn("train-A_b0_D100-10", held)
+        busy = {wave[2][0], wave[1][0]}
+        held, wave = morning.reservations(self.jobs, order, done, set(), busy)
+        self.assertFalse(busy & held)
+        self.assertEqual(wave[1], ["eval-MAIN2-A_b0_MZERO_L_48-48-0"])
+        for lane in (0, 1, 2):
+            first = min(wave[2], key=lambda k: dispatch.priority((k, self.jobs[k]), lane))
+            self.assertEqual(first, "train-A_b0_I75-02")
+        busy.update(wave[1])
+        held, wave = morning.reservations(self.jobs, order, done, set(), busy)
+        self.assertEqual(wave[1], ["eval-DEV-A_b0_D100-08-0"])
+        done.update(order[1] + order[2])
+        self.assertFalse(morning.reservations(self.jobs, order, done, set(), set())[0])
+        request = self.root / "morning.json"
+        save(request, {"until": 0})
+        with (
+            patch.object(morning, "REQUEST", request),
+            patch.object(morning.subprocess, "Popen") as popen,
+        ):
+            morning.launch()
+            popen.assert_not_called()
+
+    def test_morning_cutoff_releases_locks_without_marking_tasks_complete(self):
+        request = self.root / "morning.json"
+        save(request, {"until": 200})
+        save(self.root / "plan.json", self.jobs)
+        for sub in ("locks", "done", "failed"):
+            (self.root / sub).mkdir()
+        lower = self.root / "locks/train-A_b0_I00-02"
+        first = self.root / "locks/train-A_b0_I25-02"
+        clock = [100]
+
+        def expire(_delay):
+            with lower.open("a+") as later, first.open("a+") as early:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(later, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(early, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            clock[0] = 200
+
+        with (
+            patch.multiple(morning, Q=self.root, RUN=self.root, REQUEST=request),
+            patch.dict(morning.os.environ, SLURM_JOB_ID="102"),
+            patch.object(morning, "time") as timer,
+        ):
+            timer.time.side_effect = lambda: clock[0]
+            timer.sleep.side_effect = expire
+            morning.run()
+            timer.sleep.assert_called_once()
+        with lower.open("a+") as later:
+            fcntl.flock(later, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertFalse(list((self.root / "done").iterdir()))
 
     def test_scoped_delivery_checks_missing_identities_and_budget(self):
         missing = [dict(self.jobs[k]["row"], status="incomplete") for k in self.deferred]

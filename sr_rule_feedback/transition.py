@@ -87,6 +87,10 @@ def ensure():
     """One shared coordinator for legacy controllers still using DEV-first order."""
     job = os.environ["SLURM_JOB_ID"]
     require(job.isdecimal(), "Invalid allocation")
+    if (Q / "morning.json").is_file():
+        from .morning import launch
+
+        launch()
     reserve_pair48(sys.argv[1], os.environ.get("SLURM_JOB_NAME"))
     with (Q / "transition-parallel.lock").open("a+") as lock:
         try:
