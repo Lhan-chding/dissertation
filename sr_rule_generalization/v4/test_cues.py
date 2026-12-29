@@ -1,0 +1,73 @@
+"""Fast CPU tests for the fixed, public-only instruction change."""
+
+import json
+import unittest
+
+from sr_rule_generalization.v4 import cues
+
+
+def query(mode, *, only=False):
+    cue = f"For the requested calculation, use the Beta values in the {mode}."
+    return "\n".join(
+        [
+            'Use exactly these requested categories: ["A", "B"]. Compute the mean '
+            "of their Beta values. Alpha is not used for this calculation.",
+            cue,
+            "No report is provided."
+            if only
+            else 'REPORT BETA: [{"category":"A","value":19},{"category":"B","value":28}]',
+            cue,
+        ]
+    )
+
+
+class PublicPrompts(unittest.TestCase):
+    def test_chart_pair(self):
+        c, x = [cues.chart(query(mode)) for mode in ("chart", "report")]
+        self.assertEqual(c.removesuffix("CHART"), x.removesuffix("REPORT"))
+        self.assertEqual(c.count('"value":19'), 1)
+        template = json.loads(c.splitlines()[-2])
+        self.assertEqual(template["aggregate"], "mean")
+        self.assertEqual(template["answer"], "RESULT")
+        for e, b in zip(template["evidence"], template["bindings"], strict=True):
+            self.assertEqual((e["category"], e["value"]), (b["category"], b["operand"]))
+            self.assertNotIn(e["value"], (19, 28))
+
+    def test_ablation(self):
+        prompt = cues.chart(query("chart", only=True))
+        self.assertNotIn("REPORT", prompt)
+        self.assertNotIn("19", prompt)
+        with self.assertRaises(ValueError):
+            cues.chart(query("report", only=True))
+
+    def test_bad_cues(self):
+        for malformed in ["", query("wrong"), query("chart") + "\nextra"]:
+            with self.assertRaises(ValueError):
+                cues.chart(malformed)
+        with self.assertRaises(ValueError):
+            cues.knowledge(
+                "Question: hidden\nAnswer using the passage. Return only the short answer."
+            )
+
+    def test_knowledge_pair(self):
+        prefix = "Passage:\nSample.\n\nQuestion: When? (Give only the four-digit year.)"
+        p, m = [
+            cues.knowledge(prefix + "\nAnswer using " + side + ". Return only the short answer.")
+            for side in ["the passage", "your prior knowledge"]
+        ]
+        self.assertTrue(p.startswith(prefix + "\n"))
+        self.assertEqual(p.removesuffix("PASSAGE"), m.removesuffix("MEMORY"))
+
+
+class PairIntegrity(unittest.TestCase):
+    def test_reject_duplicate(self):
+        from sr_rule_generalization.v4.paired import keyed
+
+        with self.assertRaises(ValueError):
+            keyed([dict(key="a", draw=0)] * 2, 2)
+
+    def test_missing(self):
+        from sr_rule_generalization.v4.paired import keyed
+
+        with self.assertRaises(ValueError):
+            keyed([dict(key="a", draw=0)], 2)

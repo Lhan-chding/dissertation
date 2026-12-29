@@ -1,0 +1,14 @@
+# SR-RULE public instruction pilot
+
+This isolated zero-update probe reuses the sealed Dec 29 v2 and v3 cluster directories. The code accepts only the original L and K3 development panels. The experiment design and its stopping rule are in DESIGN_zh.md. Neither branch calls an optimizer. The archived v3 code and inputs are read-only dependencies.
+
+The working directory on the cluster is sr_rule_prompt_dev_v4_20261229. CODE.sha256 pins the four preregistered files. The wrapper runs in the working directory and uses the registered Slurm allocation for sampling only. The two CPU modes are prepare (before sampling) and verify (after sampling). Never submit again on the basis of a missing local log. Inspect the scheduler and per-key receipts first. collect.sh checks job completion and exports a fresh, compact copy. The private passages, full request manifests, tensor traces and weights remain on the server.
+
+For local readout, run the following from the repository root with paths to the unpacked v2 workspace, original v3 local workspace, collected v4 receipts and an unused output directory. Omit --new for a historical regression. The local workspace includes the sealed blind-review inputs. Do not put private inputs in Git.
+
+```bash
+python -B -m sr_rule_generalization.v4.paired --v2 "$V2_LOCAL" --v3 "$V3_LOCAL" --new "$RECEIPTS" --out "$OUT"
+python -B -m pytest -q sr_rule_generalization/v4/test_cues.py
+```
+
+The chart template uses only public category names and operations. It changes the cue, formatting and numerical instructions together. The inherited 166-row registry is for backend initialization. Only targets_private.jsonl drives the 88 new Gemma requests. Each K4 request uses the original key, stream and passage with the new public cue. No closed-book requests are repeated. K4 uses the original knowledge scoring routine after checking the new per-request hashes and replay receipts against the K4 manifest. The reference to the K3 manifest in the original diagnostics identifies the source of the panel and scoring labels. The signal labels describe development-set behavior only.
