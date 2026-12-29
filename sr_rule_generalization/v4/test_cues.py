@@ -93,3 +93,22 @@ class SeriesRepair(unittest.TestCase):
             )
             self.assertNotIn("Set S to", prepared)
             self.assertNotIn('"series":"S"', prepared)
+
+
+class NativeJSON(unittest.TestCase):
+    def test_tuple_roundtrip_and_mutation(self):
+        import tempfile
+        from pathlib import Path
+
+        from sr_rule_generalization.v4.check_ledger import check_rows
+
+        record = {"input_routing": {"size": (1280, 896)}, "draw": 0}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.jsonl"
+            path.write_text(json.dumps(record, sort_keys=True) + "\n")
+            check_rows(path, [record])
+            with self.assertRaises(ValueError):
+                check_rows(path, [dict(record, draw=1)])
+            path.write_text(path.read_text() * 2)
+            with self.assertRaises(ValueError):
+                check_rows(path, [record])

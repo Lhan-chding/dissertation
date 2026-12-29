@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import cues
+from check_ledger import check_rows
 from plan import G0, digest, load, need, read, sha, verify, write
 from runner import store
 
@@ -22,7 +23,7 @@ def immutable_rows(path, rows):
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         write(tmp, rows)
         tmp.rename(path)
-    need(read(path) == rows, "ledger changed")
+    check_rows(path, rows)
 
 
 def g_inputs(action):
