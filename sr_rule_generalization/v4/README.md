@@ -12,3 +12,7 @@ python -B -m pytest -q sr_rule_generalization/v4/test_cues.py
 ```
 
 The chart template uses only public category names and operations. It changes the cue, formatting and numerical instructions together. The inherited 166-row registry is for backend initialization. Only targets_private.jsonl drives the 88 new Gemma requests. Each K4 request uses the original key, stream and passage with the new public cue. No closed-book requests are repeated. K4 uses the original knowledge scoring routine after checking the new per-request hashes and replay receipts against the K4 manifest. The reference to the K3 manifest in the original diagnostics identifies the source of the panel and scoring labels. The signal labels describe development-set behavior only.
+
+## Separate series-name correction
+
+The sealed G4 cue is retained to reproduce the observed placeholder failure. For a separate candidate input, series_fix.chart takes the same public L prompt, replaces the literal S placeholders in the input schema with the public authorized series name (Beta or ReportBeta), and removes both obsolete S substitution instructions. No numerical data, private labels or generated answers are arguments to this transformation. This makes the selected series explicit in the schema as well as in the final cue. Results from that condition must be reported separately. The frozen v4 launcher still uses its original inputs.

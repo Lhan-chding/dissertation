@@ -71,3 +71,25 @@ class PairIntegrity(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             keyed([dict(key="a", draw=0)], 2)
+
+
+class SeriesRepair(unittest.TestCase):
+    def test_only_source_literal_changes(self):
+        from sr_rule_generalization.v4 import series_fix
+
+        for side, only, series in [
+            ("chart", False, "Beta"),
+            ("report", False, "ReportBeta"),
+            ("chart", True, "Beta"),
+        ]:
+            public = query(side, only=only)
+            original = cues.chart(public)
+            prepared = series_fix.chart(public)
+            self.assertEqual(
+                prepared,
+                original.replace('"series":"S"', f'"series":"{series}"')
+                .replace(" Set S to Beta.", "")
+                .replace(" Set S to ReportBeta in REPORT mode.", ""),
+            )
+            self.assertNotIn("Set S to", prepared)
+            self.assertNotIn('"series":"S"', prepared)
