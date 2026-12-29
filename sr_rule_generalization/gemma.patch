@@ -1,0 +1,29 @@
+--- sr_rule_gemma_pilot/backend.py
++++ sr_rule_gemma_pilot/backend.py
+@@ -173,6 +173,7 @@
+         self.generation_config = base.generation_config
+         for k, v in runtime.generation_recipe().items():
+             setattr(self.generation_config, k, v)
++        self.generation_config.min_new_tokens = None
+         self.eos_ids = self.generation_config.eos_token_id
+         tok = self.processor.tokenizer
+         require(
+@@ -217,5 +218,5 @@
+         def inspect_processors(*args, **kwargs):
+             processors = get_processors(*args, **kwargs)
+             self.processors = [type(x).__name__ for x in processors]
+-            require(not self.processors, "Unexpected logits transform")
++            require(not self.processors, f"Unexpected logits transform {self.processors}")
+             return processors
+@@ -226,6 +227,11 @@
+         def measured_generate(*args, **kwargs):
+             torch.cuda.synchronize()
+             start = time.monotonic()
++            # Transformers 5.14 converts min_new_tokens=0 to min_length=prompt_len,
++            # adding an inert MinLengthLogitsProcessor. Keep EOS eligible at token 1.
++            cfg = kwargs["generation_config"]
++            require(cfg.min_new_tokens == cfg.min_length == 0, "Unexpected minimum")
++            cfg.min_new_tokens = None
+             result = generate(*args, **kwargs)
+             torch.cuda.synchronize()
+             self.generate_seconds = time.monotonic() - start
