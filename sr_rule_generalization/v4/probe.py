@@ -12,7 +12,9 @@ from plan import G0, digest, load, need, read, sha, verify, write
 from runner import store
 
 W, V2, G3, K3 = [Path(os.environ[k]) for k in ("WORK4", "V2", "G3", "K3")]
-G = W / "G4"
+SERIES = W.name == "sr_rule_gemma_series_20261229"
+STAGE = "G4F" if SERIES else "G4"
+G = W / STAGE
 K = W / "K4"
 L_HASH = "1ed0199dcc471ed71d36962ec294a5c888f0df3432ed6ea0f0f5b658e76653a3"
 K_HASH = "3a3358eacc4293958e7456e6a6cc60141026cd8d06cb133cb356daf4e6962d20"
@@ -31,21 +33,27 @@ def g_inputs(action):
 
     lock, old = verify(G3)
     need(lock["kit"] == L_HASH and load(G3 / "done.json")["decision"] == "HOLD", "wrong parent")
+    if SERIES:
+        import frozen_series
+        import series_fix
     targets = []
     for x in old:
-        text = cues.chart(x["prompt"])
+        text = (series_fix if SERIES else cues).chart(x["prompt"])
         targets.append(
             dict(
                 x,
                 prompt=text,
-                old_input_id=digest(["G4", x["old_input_id"], text, x["image_sha256"]]),
+                old_input_id=digest([STAGE, x["old_input_id"], text, x["image_sha256"]]),
             )
         )
     need(len(targets) == 88 and len(set(x["key"] for x in targets)) == 88, "wrong size")
-    for c, x in zip(targets[:64:2], targets[1:64:2], strict=True):
+    if SERIES:
+        baseline = frozen_series.registered(W, old, targets)
+    for c, x in zip(old[:64:2], old[1:64:2], strict=True):
         need(
             c["root_id"] == x["root_id"]
-            and c["prompt"].removesuffix("CHART") == x["prompt"].removesuffix("REPORT"),
+            and cues.chart(c["prompt"]).removesuffix("CHART")
+            == cues.chart(x["prompt"]).removesuffix("REPORT"),
             "asymmetry",
         )
     if action == "prepare" and not (G / "lock.json").exists():
@@ -57,8 +65,8 @@ def g_inputs(action):
         cfg = kit / "config/plan.json"
         spec = load(cfg)
         spec.update(
-            stage="G4",
-            id="G4",
+            stage=STAGE,
+            id=STAGE,
             phase="zero_update",
             max_isolated_updates_per_task=0,
             parent_kit=L_HASH,
@@ -73,9 +81,11 @@ def g_inputs(action):
             for p in sorted(kit.rglob("*")):
                 if p.is_file() and p != sums:
                     f.write(f"{sha(p)}  {p.relative_to(kit)}\n")
-        store(G / "lock.json", dict(lock, stage="G4", kit=sha(sums), updates=0))
+        store(G / "lock.json", dict(lock, stage=STAGE, kit=sha(sums), updates=0))
     new, actual = verify(G)
-    need(actual == targets and new["stage"] == "G4" and new["updates"] == 0, "G4 drift")
+    need(actual == targets and new["stage"] == STAGE and new["updates"] == 0, "G4 drift")
+    if SERIES:
+        need(load(G / "kit/config/plan.json")["experiment"] == sha(W / "CODE.sha256"), "code drift")
     if action != "verify":
         # The native import path only exists after the new kit has been built.
         import importlib
@@ -83,7 +93,11 @@ def g_inputs(action):
         importlib.invalidate_caches()
         jobs = prepare_env(V2, G, targets)
         need(sum(j["n"] for j in jobs) == 200, "G4 budget")
+        if SERIES:
+            frozen_series.check_preflight(G, baseline)
         return new, targets, jobs
+    if SERIES:
+        frozen_series.check_preflight(G, baseline)
     return new, targets, []
 
 
@@ -140,7 +154,7 @@ def g_branch(action):
 
     lock, targets, jobs = g_inputs(action)
     if action == "prepare":
-        print("G4 frozen", lock)
+        print(STAGE, "frozen", lock)
         return
     from sr_rule_gemma_pilot import oracle
     from sr_rule_gemma_pilot.preflight import digest as protocol_digest
@@ -188,7 +202,7 @@ def g_branch(action):
         costs.append(dict(key=key, generate_seconds=d["generate_seconds"], peak_GiB=d["peak_GiB"]))
     # Same layout and native gates as L. The gate is descriptive, never an update trigger.
     result = audit.assess("L", targets, rows)
-    result.update(stage="G4", layout="L", updates=0)
+    result.update(stage=STAGE, layout="L", updates=0)
     _, parent = verify(G3)
     previous = read(G3 / "pilot/records.jsonl")
     need(
@@ -197,12 +211,13 @@ def g_branch(action):
         "wrong L",
     )
     hist, b = compare.view("L", parent, previous)
-    current, a = compare.view("G4", targets, rows)
+    current, a = compare.view(STAGE, targets, rows)
     store(
         G / "comparison.json",
         dict(
             conditions=hist + current,
-            changes=compare.delta("G4", "L", a, b) + compare.delta("G4-ONLY", "G4", a, a, True),
+            changes=compare.delta(STAGE, "L", a, b)
+            + compare.delta(STAGE + "-ONLY", STAGE, a, a, True),
         ),
     )
     need(
@@ -223,7 +238,7 @@ def g_branch(action):
             audit=sha(G / "audit.json"),
         ),
     )
-    print("G4 verified", load(G / "done.json"))
+    print(STAGE, "verified", load(G / "done.json"))
 
 
 def k_branch(action):
@@ -318,7 +333,7 @@ if __name__ == "__main__":
     need(
         action in ("prepare", "sample", "verify")
         and Path.cwd() == W
-        and W.name == "sr_rule_prompt_dev_v4_20261229",
+        and (W.name == "sr_rule_prompt_dev_v4_20261229" or (SERIES and branch == "G4F")),
         "scope",
     )
-    {"G4": g_branch, "K4": k_branch}[branch](action)
+    {STAGE: g_branch, "K4": k_branch}[branch](action)

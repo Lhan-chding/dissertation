@@ -8,7 +8,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from sr_rule_generalization.v4 import cues
+from sr_rule_generalization.v4 import cues, series_fix
 
 
 def need(value, msg):
@@ -41,7 +41,7 @@ def keyed(items, n):
     return d
 
 
-def gemma(v2, old, new, out):
+def gemma(v2, old, new, out, fixed=None):
     from audit import assess, per_answer
 
     source = v2 / "gemma_kit/locked/data/pilot.jsonl"
@@ -55,6 +55,9 @@ def gemma(v2, old, new, out):
     conditions = [("L", old / "G3/L")]
     if new:
         conditions.append(("G4", new / "G4"))
+    if fixed:
+        need(new is not None, "G4 baseline required")
+        conditions.append(("G4F", fixed / "G4F"))
     for name, folder in conditions:
         path = folder / "pilot/records.jsonl"
         receipt = load(folder / "done.json")
@@ -68,7 +71,9 @@ def gemma(v2, old, new, out):
         for (key, i), x in data.items():
             m = meta[key.replace(".ONLY.", ".DEV.")]
             p = prev[key, i]["r"]
-            prompt = cues.chart(p["prompt"]) if name == "G4" else p["prompt"]
+            prompt = p["prompt"]
+            if name != "L":
+                prompt = (series_fix if name == "G4F" else cues).chart(prompt)
             targets[key] = dict(m, key=key, prompt=prompt, image_sha256=images[key])
             r = x["r"]
             need(
@@ -94,11 +99,17 @@ def gemma(v2, old, new, out):
                     source=x["s"]["source"],
                     reason=reason,
                     known=x["s"]["c_known"],
+                    certificate_reason=x["s"].get("certificate_reason"),
+                    S=x["s"]["S"],
+                    B=x["s"]["B"],
+                    A=x["s"]["A"],
+                    group_seed=r["group_seed"],
+                    draw_seed=r["draw_seed"],
                     **a,
                 )
             )
         result = assess("L", list(targets.values()), list(data.values()))
-        if name == "G4":
+        if name != "L":
             result.update(stage=name, layout="L", updates=0)
         need(json.loads(json.dumps(result)) == load(folder / "audit.json"), "G audit mismatch")
         print(name, result["signal"], result["G_total"])
@@ -265,10 +276,13 @@ def main():
     ap = argparse.ArgumentParser()
     for key in ("v2", "v3", "out", "new"):
         ap.add_argument("--" + key, type=Path, required=key != "new")
+    ap.add_argument("--fixed", type=Path, help="Gemma-only G4F evidence")
     a = ap.parse_args()
     sys.path[:0] = [str(a.v3 / "kit" / x) for x in ("g3", "k3")]
     a.out.mkdir(parents=True, exist_ok=False)
-    gemma(a.v2 / "kit", a.v3 / "received", a.new, a.out)
+    gemma(a.v2 / "kit", a.v3 / "received", a.new, a.out, a.fixed)
+    if a.fixed:
+        return
     knowledge(a.v2 / "kit", a.v3 / "received", a.v3 / "blind", a.new, a.out)
 
 

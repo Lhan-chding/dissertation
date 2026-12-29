@@ -28,7 +28,13 @@ flock -n 7 || exit 32
 sha256sum --quiet -c CODE.sha256
 mech="$base/sr_rule_mechanism_20261207"
 legacy="$mech/SR_RULE_MECHANISM_CODEX_20261207/reference/cluster_sources/locked_dependencies/legacy_files"
-export SR_GEMMA_KIT="$PWD/G4/kit"
+branches=(K4 G4)
+stage=G4
+if [[ "${PWD##*/}" == sr_rule_gemma_series_20261229 ]]; then
+    stage=G4F
+    branches=(G4F)
+fi
+export SR_GEMMA_KIT="$PWD/$stage/kit"
 export PYTHONPATH="$V3/kit/g3:$V3/kit/k3:$V3/sr_rule_generalization/v3:$SR_GEMMA_KIT/tools:$V2:$V2/G:$base/sr_rule_feedback_20261215:$mech:$base/sr_f6_code_b7e7b06/src:$legacy:$legacy/vendor/native_src:$legacy/vendor/probe_ref"
 py="$base/envs/ssvc-py312/bin/python"
 action="${1:?prepare, sample or verify}"
@@ -39,7 +45,7 @@ case "$action" in
     *) exit 2 ;;
 esac
 rc=0
-for branch in K4 G4; do
+for branch in "${branches[@]}"; do
     date -u
     time "$py" -B -u sr_rule_generalization/v4/probe.py "$branch" "$action" || rc=1
 done

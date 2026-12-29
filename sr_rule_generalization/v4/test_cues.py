@@ -112,3 +112,26 @@ class NativeJSON(unittest.TestCase):
             path.write_text(path.read_text() * 2)
             with self.assertRaises(ValueError):
                 check_rows(path, [record])
+
+
+class RegisteredSeries(unittest.TestCase):
+    def test_frozen_panel(self):
+        import hashlib
+
+        from sr_rule_generalization.v4.frozen_series import check
+
+        rows = [
+            dict(key=str(i), prompt="new", old_input_id="reg", rng=i, image_sha256="image")
+            for i in range(88)
+        ]
+        candidate = [
+            dict(key=str(i), prompt="new", image="image", sha256=hashlib.sha256(b"new").hexdigest())
+            for i in range(88)
+        ]
+        old = [dict(r, prompt="old", old_input_id="base") for r in rows]
+        check(old, rows, candidate, old)
+        for bad in [dict(rng=9), dict(image_sha256="wrong"), dict(prompt="drift")]:
+            with self.assertRaises(ValueError):
+                check(old, [dict(rows[0], **bad), *rows[1:]], candidate, old)
+        with self.assertRaises(ValueError):
+            check(old, rows[:-1], candidate, old)
