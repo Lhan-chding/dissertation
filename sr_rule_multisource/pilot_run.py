@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import math
+import sys
 import time
 from importlib.metadata import version
 from pathlib import Path
@@ -22,6 +23,7 @@ from sr_rule_mechanism.runtime.training import (
     write_rows,
 )
 
+from .policy_only import COMMITS, STEPS, compare_bits, verify_payload
 from .scoring import score
 
 KIT_DIGEST = "f605cfe430aa653f0208accd0942a88f4210efac542bba3a28b157bb6fd006ad"
@@ -29,11 +31,10 @@ BINDINGS = "bcff61fff69bf04ee41c704d38c3eab8b76f8a2fa8da0465b1ce6e174db17298"
 RUN = "SRRM20261207/B_VALUES/b0/r1/M50"
 SNAPSHOT = "c202236235762e1c871ad0ccb60c8ee5ba337b9a"
 SEED = 2026120711
-COMMITS = {
-    "START": "5b74f9d9f9c84601e5d00f9adde815e1ceacf7ad2937fa69224c124c762af695",
-    "M50": "5e7add3cbd1942b50c42a615d4eb70e1ced58b0dfd040ba06afc8b2a31b77b67",
+POLICY_FILES = {
+    "START": "4a8bee79515623acb32dab8c349b5c42005f7e466042f91a31d40fd26a190de1",
+    "M50": "912172a29b6cb5c1f319f417bf407e91f078ac8f3b7d915f74ffc0c20786181d",
 }
-STEPS = {"START": 0, "M50": 24}
 
 
 def verify_kit(kit):
@@ -75,6 +76,15 @@ def assets(root, model):
         require(sha(file) == digest, f"Asset mismatch {file}")
     native = native_source(bundle, root / "sr_f6_code_b7e7b06/src")
     require(old["snapshot"] == SNAPSHOT, "Wrong Qwen snapshot")
+    import torch
+
+    # Use the historical hash function from the authenticated source tree.
+    sys.path.insert(0, str(native))
+    try:
+        from mm_core import training
+    finally:
+        sys.path.pop(0)
+    require(Path(training.__file__).resolve() == native / "mm_core/training.py", "Wrong hash code")
     states, policies = {}, {}
     for arm, step in STEPS.items():
         directory = base / "run/paths/B_VALUES/b0/r1/M50" / f"step-{step:03d}"
@@ -82,16 +92,19 @@ def assets(root, model):
         require(sha(marker) == COMMITS[arm], "Bad step receipt")
         receipt = load_json(marker)
         identity = receipt["identity"]
-        state = directory / "state.pt"
+        state = directory / "policy.pt"
         require(
             identity["run_id"] == RUN
             and identity["train_seed"] == SEED
             and identity["bindings_sha256"] == BINDINGS
             and receipt["step"] == step
             and receipt["reference_sha256"] == start["reference_sha256"]
-            and receipt["state_sha256"] == sha(state),
+            and sha(state) == POLICY_FILES[arm],
             "Wrong historical endpoint",
         )
+        payload = torch.load(state, map_location="cpu", weights_only=True)
+        verify_payload(payload, receipt, training.state_hash)
+        del payload
         states[arm] = str(state)
         policies[arm] = receipt["policy_sha256"]
     require(start["policy_sha256"] == policies["START"], "Wrong initial policy")
@@ -251,10 +264,11 @@ def worker(args, kit, out, jobs, bundle, bindings, states, identity):
     require(torch.cuda.device_count() == 1, "Expose exactly one GPU")
     started = time.monotonic()
     engine = Engine(bundle, bindings, "b0", out / "workers" / tag, SEED, f"B3-v2/{tag}")
+    state = torch.load(states[arm], map_location="cpu", weights_only=True)
     if arm == "M50":
-        state = torch.load(states[arm], map_location="cpu", weights_only=True)
         engine.load_policy(state["policy"], source_step=24)
-        del state
+    compare_bits(state["policy"], engine.parameters)
+    del state
     require(engine.backend.policy_sha256 == identity["policies"][arm], "Policy mismatch")
     engine.runtime.identity.update(experiment_id="B3-v2", arm=arm, step=STEPS[arm])
     recipe = engine.runtime.generation_config
@@ -358,12 +372,22 @@ def main():
         for folder in (Path(__file__).parent, Path("sr_rule_mechanism/runtime"))
         for p in folder.glob("*.py")
         if p.stem
-        in ("pilot_run", "scoring", "backend", "training", "training_backend", "data", "scorer")
+        in (
+            "pilot_run",
+            "policy_only",
+            "scoring",
+            "backend",
+            "training",
+            "training_backend",
+            "data",
+            "scorer",
+        )
     }
     identity = dict(
         policies=policies,
         bindings_sha256=BINDINGS,
         commits=COMMITS,
+        inference_files=POLICY_FILES,
         snapshot=SNAPSHOT,
         code=code,
         code_sha256=object_sha(code),

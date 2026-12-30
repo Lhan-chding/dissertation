@@ -17,8 +17,24 @@
 
 - `kit/` 是 `SR_RULE_MultiSource_Codex_v2.zip` 的解压内容。压缩包 SHA-256 为 `db364c045139d0b8c4233442e1efc75fac25dc5ef1d6994cbd543e9d412cacbb`。
 - `sr_rule_multisource/` 是本目录。`sr_rule_mechanism/runtime/` 包含原工程的 backend、training、training_backend、data、scorer 五个 Python 文件。
-- `direct/` 保留原项目相对路径。所需文件为旧 b0 的两份 COMMIT 和 state、parent adapter 的配置和张量、resolved_bindings、原生源码及其运行依赖。路径与校验值见 `pilot_run.assets`。
+- `direct/` 保留原项目相对路径。所需文件为旧 b0 的两份 COMMIT 和对应的 policy.pt、parent adapter 的配置和张量、resolved_bindings、原生源码及其运行依赖。路径与校验值见 `pilot_run.assets`。
 - `model/` 放置与原始快照逐文件一致的分片、processor、配置和模板。`env/` 是 Python 3.12 环境，依赖版本记录在运行身份中。
+
+## 仅传冻结策略
+
+在原始资产所在主机使用原生 PyTorch 2.13.0 环境，从两份历史检查点导出。输出目录必须是新目录。
+
+```bash
+umask 077
+export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1
+export PYTHONPATH="$ROOT/sr_f6_code_b7e7b06/src"
+"$ROOT/envs/ssvc-py312/bin/python" -B sr_rule_multisource/policy_only.py \
+  "$ROOT/sr_rule_mechanism_20261207/run/paths/B_VALUES/b0/r1/M50" "$EXPORT"
+```
+
+导出器先核对固定的 COMMIT 及其记录的原始 state.pt 摘要，再对两份策略分别计算原生摘要。导出内容限于 FP32 策略和 reference 摘要。重新加载后逐项比较 496 个张量的名称、形状、类型和原始字节。两份 policy.pt 分别放入运行目录内相应的 step-000 和 step-024 子目录，与各自的 COMMIT.json 并列。父适配器保持原样。
+
+接收端先核对独立固定的文件 SHA-256，再检查原生策略摘要和 reference。加载到模型后、首条生成前再次比较全部参数字节。任何差异都会停止执行。精简文件只用于冻结推理，继续训练仍需原始完整检查点。
 
 ## 执行与恢复
 

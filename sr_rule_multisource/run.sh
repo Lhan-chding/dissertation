@@ -24,7 +24,7 @@ if [[ "$1" == verify ]]; then
     mv "$tmp/collisions_cpu.json" "$out/"
     rmdir "$tmp"
   )
-  "$py" -B -m unittest -v sr_rule_multisource.{test_scoring,test_pilot_run,test_report} \
+  "$py" -B -m unittest -v sr_rule_multisource.{test_scoring,test_pilot_run,test_report,test_policy_only} \
      > "$out/regression.log" 2>&1
   tail -4 "$out/kit_tests.log"
   tail -4 "$out/regression.log"
