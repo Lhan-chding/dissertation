@@ -47,6 +47,11 @@ class RepeatTests(TestCase):
         self.assertEqual(
             (metrics["mean_pp"], metrics["positive"], metrics["at_least_25"]), (6.25, 1, 1)
         )
+        for run in results.values():
+            run["counts"] = {arm: {"both": {"J_eval": 1}} for arm in m50_repeat.ARMS}
+        text = m50_repeat_report.render(results, metrics)
+        self.assertIn("|r2|3|1|0|2|-6.250|1|1|", text)
+        self.assertIn("1/3 为正向", text)
         for bad in ({1: results[1]}, {**results, 0: results[1]}):
             with self.assertRaises(ValueError):
                 m50_repeat_report.summary(bad)

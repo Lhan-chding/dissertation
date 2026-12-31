@@ -70,6 +70,38 @@ def summary(metrics):
     )
 
 
+def render(metrics, result):
+    lines = [
+        "# 固定 M50 起点的三组训练采样重复",
+        "",
+        "每组 32 道相同开发题。Q3 要求两种报告顺序下六次授权都选对来源。J 要求六次均获评测奖励。",
+        "新增与丢失按同题 BI 相对 ONE 计算。差值单位为百分点。",
+        "",
+        "|组别|ONE Q3|BI Q3|新增|丢失|差值|ONE J|BI J|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for i in m50_repeat.REPS:
+        m = metrics[i]["primary"]
+        one, bi = (metrics[i]["counts"][arm]["both"]["J_eval"] for arm in m50_repeat.ARMS)
+        lines.append(
+            f"|r{i}|{m['ONE']}|{m['BI']}|{m['gain']}|{m['loss']}|{m['delta_pp']:+.3f}|{one}|{bi}|"
+        )
+    lines.extend(
+        [
+            "",
+            f"三组中 {result['positive']}/3 为正向。"
+            f"{result['at_least_25']}/3 达到或超过原来的 25 个百分点。",
+            f"新三组平均差 {result['mean_pp']:+.3f}。中位数 {result['median_pp']:+.3f}。"
+            f"组间样本标准差 {result['sample_sd_pp']:.3f} 个百分点。",
+            "",
+            "原实验的 ONE 0/32 和 BI 8/32 仅供参照。"
+            "仅更换训练组采样种子。原起点、题面、温度 1.0 与评测种子固定。",
+            "各组共享 32 道题。分项结果见各组 results.json 和 training.json。",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rep", type=int, choices=m50_repeat.REPS)
@@ -79,7 +111,15 @@ def main():
     for i in m50_repeat.REPS if a.rep is None else (a.rep,):
         collect(runs[i], dev)
     if a.rep is None:
-        result = summary({i: load_json(runs[i][0] / "results.json") for i in m50_repeat.REPS})
+        metrics = {i: load_json(runs[i][0] / "results.json") for i in m50_repeat.REPS}
+        result = summary(metrics)
+        report = m50_repeat.OUT / "SUMMARY_zh.md"
+        text = render(metrics, result)
+        if not report.exists():
+            tmp = report.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(report)
+        require(report.read_text(encoding="utf-8") == text, "Different summary")
         dev96.stable(m50_repeat.OUT / "summary.json", result)
         print(result)
 

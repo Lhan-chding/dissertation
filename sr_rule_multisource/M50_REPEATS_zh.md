@@ -27,3 +27,19 @@ CUDA_VISIBLE_DEVICES="" "${py[@]}" sr_rule_multisource.m50_repeat_report
 ```
 
 汇总在原机核对共同初始化、首步逐抽一致、原始与实际优势、提交链、评测像素、种子和提示词张量。固定的 M50 对照直接读取原评测并与上次评分逐条校对。各组沿用原 results.json 和 training.json 结构。summary.json 仅汇总三组新增数据。原始输出和检查点留在生成主机。
+
+## 服务器独立调度
+
+在共享采样进程已启动或分片回执齐全时，可用 m50_queue 接管后续工作。运行前按上文检查两台机器，另一台不运行本实验。使用 m50.sh 同一环境和上文的 PYTHONPATH。该入口和手工调度互斥，不重复启动。
+
+```bash
+umask 077
+mkdir -p m50repeat/queue
+test ! -e m50repeat/queue/main.log && (
+  nohup setsid -f env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK \
+    env/bin/python -P -B -u -m sr_rule_multisource.m50_queue \
+    </dev/null >m50repeat/queue/main.log 2>&1
+)
+```
+
+调度器核对 12 份共享采样回执，依次完成封存、6 次双卡训练、24 个单卡评测分片、3 次逐组汇总和最终汇总。所有作业仅在本机运行。分配时检查预留卡和本机同账号计算进程，连续两次确认 A100 空闲才启动。并发上限 5 张。队列位于 m50repeat/queue。supervisor.json 保存 PID，status.json 记录最近心跳，main.log 和各阶段日志保留在本机。非零退出或缺回执会阻止依赖任务，其他组可继续。COMPLETE.json 代表全部完成，FAILED.json 或阶段 failed.json 表示需要检查。断开 SSH 不会中断运行。主机重启或进程被终止时不会自动重新采样。最终结果见 m50repeat/SUMMARY_zh.md 和 summary.json。
