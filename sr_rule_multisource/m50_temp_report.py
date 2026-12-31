@@ -17,7 +17,8 @@ def one_group(scores):
         all(
             s["authority"] == a
             and s["target"] == int(s["source"] == a)
-            and s["J_train"] <= s["target"]
+            and s["source"] in report.SOURCES
+            and 0 <= s["J_train"] <= s["J_eval"] <= 1
             for s in scores
         ),
         "Changed score",
@@ -25,11 +26,18 @@ def one_group(scores):
     n = Counter(s["source"] for s in scores)
     j = sum(s["J_train"] for s in scores)
     hit = n[a]
-    positive = int(bool(j and n[rival]))
+
+    def beats(*others):
+        wins = [s["J_train"] for s in scores if s["source"] == a]
+        losses = [s["J_train"] for s in scores if s["source"] in others]
+        return int(sum(wins) * len(losses) > sum(losses) * len(wins))
+
+    positive = beats(rival)
     return dict(
         n=8,
         hit=hit,
         J=j,
+        J_off_target=sum(s["J_train"] for s in scores if not s["target"]),
         J_eval=sum(s["J_eval"] for s in scores),
         both=int(bool(hit and n[rival])),
         positive=positive,
@@ -37,8 +45,8 @@ def one_group(scores):
         J_group=int(j > 0),
         mixed_J=int(0 < j < 8),
         full_J=int(j == 8),
-        any_report=int(bool(j and a == "C" and n["R"] + n["T"])),
-        C_over_T=int(bool(j and a == "C" and n["T"])),
+        any_report=beats("R", "T") if a == "C" else 0,
+        C_over_T=beats("T") if a == "C" else 0,
         valid=sum(s["json_valid"] for s in scores),
         truncated=sum(s["truncated"] for s in scores),
         **{k: n[k] for k in report.SOURCES},

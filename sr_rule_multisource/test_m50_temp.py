@@ -59,6 +59,27 @@ class TempTests(TestCase):
             with self.assertRaises(ValueError):
                 t.check_draw(dict(d, **bad), 1.2)
 
+    def test_off_target_reward_does_not_make_a_contrast(self):
+        draws = [
+            dict(
+                draw=i,
+                authority="C",
+                source=src,
+                target=int(src == "C"),
+                J_train=int(src == "OTHER"),
+                J_eval=int(src == "OTHER"),
+                json_valid=1,
+                truncated=0,
+            )
+            for i, src in enumerate(["OTHER", "C", "C", "R", "R", "R", "R", "T"])
+        ]
+        s = stats.one_group(draws)
+        self.assertEqual((s["J"], s["J_off_target"], s["positive"], s["any_report"]), (1, 1, 0, 0))
+        for i in (1, 3, 4):
+            draws[i].update(J_train=1, J_eval=1)
+        self.assertEqual(stats.one_group(draws)["positive"], 0)
+        self.assertEqual(stats.one_group(draws)["any_report"], 1)
+
     @skipUnless((panel.OUT / "train.jsonl").exists(), "needs frozen panel")
     def test_jobs(self):
         rows = panel.read_rows(panel.OUT / "train.jsonl")
