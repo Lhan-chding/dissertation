@@ -26,15 +26,24 @@ class Job:
     outputs: tuple
 
 
-def jobs():
+def jobs(full=False):
     reps = ("1", "2", "3")
-    yield Job("seal", (), 0, (TRAIN, "seal"), tuple(f"r{n}/fork.json" for n in reps))
+    worker = "sr_rule_multisource.m50_full" if full else TRAIN
+    report = worker + "_report"
+    if not full:
+        yield Job("seal", (), 0, (TRAIN, "seal"), tuple(f"r{n}/fork.json" for n in reps))
     for n in reps:
         ev = []
         for arm in ("ONE", "BI"):
             name = f"r{n}-{arm}"
             args = ("--rep", n, "--arm", arm)
-            yield Job(name, ("seal",), 2, (TRAIN, "train", *args), (f"r{n}/{arm}/RESTORED.json",))
+            yield Job(
+                name,
+                () if full else ("seal",),
+                2,
+                (worker, "train", *args),
+                (f"r{n}/{arm}/RESTORED.json",),
+            )
         for i in range(4):
             for arm in ("ONE", "BI"):
                 name = f"r{n}-{arm}"
@@ -43,17 +52,17 @@ def jobs():
                     ev[-1],
                     (name,),
                     1,
-                    (TRAIN, "eval", "--rep", n, "--arm", arm, "--shard", str(i)),
+                    (worker, "eval", "--rep", n, "--arm", arm, "--shard", str(i)),
                     (f"r{n}/eval/{arm}-{i}.json",),
                 )
         yield Job(
             f"r{n}-report",
             tuple(ev),
             0,
-            (REPORT, "--rep", n),
+            (report, "--rep", n),
             (f"r{n}/results.json", f"r{n}/training.json"),
         )
-    yield Job("summary", tuple(f"r{n}-report" for n in reps), 0, (REPORT,), ("summary.json",))
+    yield Job("summary", tuple(f"r{n}-report" for n in reps), 0, (report,), ("summary.json",))
 
 
 def stamp():
@@ -135,10 +144,32 @@ def start(job, cards):
     return p, cards
 
 
-def supervise():
-    plan = list(jobs())
+def await_four(base=Path("m50repeat")):
+    """Do not compete with the live four-step supervisor for the same devices."""
+    q = base / "queue"
+    while not (q / "COMPLETE.json").is_file():
+        if (q / "FAILED.json").exists():
+            raise RuntimeError("Inspect four-step campaign failure before continuation")
+        parent = json.loads((q / "status.json").read_text())
+        save("status", pid=os.getpid(), phase="waiting_for_step4", parent=parent)
+        if not Path("/proc", str(parent["pid"])).exists() and not (q / "COMPLETE.json").exists():
+            raise RuntimeError("Four-step supervisor missing")
+        time.sleep(15)
+    for n in (1, 2, 3):
+        for arm in ("ONE", "BI"):
+            if not (base / f"r{n}" / arm / "RESTORED.json").is_file():
+                raise RuntimeError("Missing restored parent")
+    save("parents", complete=6)
+    print(stamp(), "four-step campaign complete")
+
+
+def supervise(full=False):
+    plan = list(jobs(full))
     save("plan", jobs=[vars(j) for j in plan], max_gpu=MAX_GPU)
-    await_shared()
+    if full:
+        await_four()
+    else:
+        await_shared()
     done, running, failed = set(), {}, {}
     previous = set()
     errors = 0
@@ -199,7 +230,13 @@ def supervise():
         time.sleep(8)
 
 
-def main():
+def main(full=False):
+    global ROOT, STATE
+    if full:
+        ROOT = Path("m50full")
+        STATE = ROOT / "queue"
+        if not (ROOT / "plan.json").is_file():
+            raise RuntimeError("Missing frozen 24-step inputs")
     os.umask(0o077)
     STATE.mkdir(exist_ok=True)
     with (STATE / ".lock").open("a") as lock:
@@ -208,11 +245,13 @@ def main():
             raise RuntimeError("Existing campaign, check receipts")
         save("supervisor", pid=os.getpid(), sid=os.getsid(0), root=str(Path.cwd()))
         try:
-            supervise()
+            supervise(full)
         except BaseException:
             save("FAILED", error=traceback.format_exc())
             raise
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] not in ([], ["--full"]):
+        raise SystemExit("Usage: m50_queue [--full]")
+    main(full=sys.argv[1:] == ["--full"])
