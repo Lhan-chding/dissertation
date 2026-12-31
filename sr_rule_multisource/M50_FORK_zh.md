@@ -22,7 +22,13 @@ CUDA_VISIBLE_DEVICES="$GPU" bash "$run" shared --shard "$SHARD"
 bash "$run" seal
 CUDA_VISIBLE_DEVICES="$PAIR" bash "$run" train --arm "$ARM"
 CUDA_VISIBLE_DEVICES="$GPU" bash "$run" eval --arm "$POLICY" --shard "$SHARD"
-bash "$run" collect
+# 两臂完成后，用独立读取入口处理原生布尔型截断标记
+export CUDA_VISIBLE_DEVICES="" PYTHONDONTWRITEBYTECODE=1
+export SRRM_BUNDLE="$PWD/direct/sr_rule_mechanism_20261207/SR_RULE_MECHANISM_CODEX_20261207"
+export PYTHONPATH="$PWD/m50fork/compare/src:$PWD/m50fork/src:$PWD/g8run/src:$PWD/dev96/src:$PWD:$PWD/kit"
+env/bin/python -P -B -m sr_rule_multisource.m50_compare
 ```
 
 SHARD 取 0 至 3，ARM 为 ONE 或 BI，POLICY 为 M50、ONE 或 BI。M50 评测依赖 seal，另两者还要求对应分支已完成 RESTORED。每臂每个评测分片 48 条。全部 12 个评测分片完成后再汇总。只把汇总数字写入对外报告，原始轨迹和所有检查点留在原机。
+
+将 m50_compare.py 和 m50_observe.py 放到 m50fork/compare/src/sr_rule_multisource/，同时保留原注册的 m50_fork.py、m50_report.py 和所有训练代码。原 collect 直接读取的布尔型 truncated 无法通过整数标记检查。独立入口将该标记无损映射为 0 或 1，核对共同初始化、首步逐抽一致性、每步训练记录与实际优势、评测图像和配对，再调用原注册的 train_summary 和 summarize。结果保存在 m50fork 的 training.json、scores.jsonl 和 results.json。温度探索产生的回答不参与对照。

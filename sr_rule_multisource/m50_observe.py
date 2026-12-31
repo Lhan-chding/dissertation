@@ -32,7 +32,7 @@ def observation(score):
     return dict(score, truncated=int(flag))
 
 
-def analyze(reg, arm, dev):
+def analyze(reg, arm, dev, *, pixels=None):
     folder = panel.OUT / "eval"
     endpoint = fork.endpoint(reg, arm)
     for i in range(4):
@@ -41,6 +41,9 @@ def analyze(reg, arm, dev):
     for i, r in enumerate(dev):
         raw, rec = pilot.trajectory(folder, arm, i, r, endpoint)
         panel.validate_raw(r, raw, endpoint["policies"][arm], reg["reference"])
+        if pixels is not None:
+            img = raw[0]["input_routing"]["processed_pixel_sha256"]
+            require(pixels.setdefault(r["root_id"], img) == img, "Different pixels")
         (s,) = step4.score_batch(r, raw, arm, rec, reg["trainer"])
         s = observation(s)
         report._check(s, (arm,))
