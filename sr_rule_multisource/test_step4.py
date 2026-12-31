@@ -11,6 +11,38 @@ from . import step4
 
 
 class SafetyTests(unittest.TestCase):
+    def test_later_steps_keep_actual_step_in_both_masks(self):
+        for step in range(1, 5):
+            row = dict(step=step, slot=0, group_seed="3", policy_keep={"ONE": 0, "BI": 1})
+            scores = [dict(J_train=int(i < 2), target=int(i < 2)) for i in range(8)]
+            masked = list(step4.pilot.masked(row, scores))
+            self.assertEqual({(s["arm"], s["step"]) for s in masked}, {("ONE", step), ("BI", step)})
+
+    def test_shared_start_rejects_changed_or_missing_group(self):
+        groups = [dict(slot=i, variant="D3", root_id=i, authority="C") for i in range(16)]
+        reg = dict(
+            pilot={"local_start": "identity"}, policies={"START": "p"}, reference="r", code="c"
+        )
+        digests = [f"{i:064x}" for i in range(16)]
+
+        def read(folder, arm, slot, row, identity):
+            self.assertEqual((folder, arm, slot), (step4.INITIAL, "START", row["slot"]))
+            return [{}] * 8, {"sha256": digests[slot]}
+
+        with (
+            patch.object(step4.pilot, "trajectory", side_effect=read),
+            patch.object(step4, "validate_batch"),
+            patch.object(step4, "score_batch", return_value=[{}] * 8),
+        ):
+            _, reg["initial_raw"] = step4.local_batch(groups, {}, reg, "ONE")
+            for arm in step4.ARMS:
+                self.assertEqual(len(step4.first_batch(groups, {}, reg, arm)), 16)
+            with self.assertRaisesRegex(ValueError, "Incomplete START"):
+                step4.first_batch(groups[:-1], {}, reg, "ONE")
+            digests[3] = "a" * 64
+            with self.assertRaisesRegex(ValueError, "Different shared START"):
+                step4.first_batch(groups, {}, reg, "BI")
+
     def test_pair_requires_peer_access_and_distinct_a100s(self):
         cuda = Mock()
         cuda.is_available.return_value = True

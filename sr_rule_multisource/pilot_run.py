@@ -44,7 +44,7 @@ def verify_kit(kit):
         require(sha(kit / name) == digest, f"Changed kit file {name}")
 
 
-def assets(root, model):
+def assets(root, model, *, start_only=False):
     """Use the committed step-zero policy as START with the original LoRA reference."""
     base = root / "sr_rule_mechanism_20261207"
     bundle = base / "SR_RULE_MECHANISM_CODEX_20261207"
@@ -87,6 +87,8 @@ def assets(root, model):
     require(Path(training.__file__).resolve() == native / "mm_core/training.py", "Wrong hash code")
     states, policies = {}, {}
     for arm, step in STEPS.items():
+        if start_only and arm != "START":
+            continue
         directory = base / "run/paths/B_VALUES/b0/r1/M50" / f"step-{step:03d}"
         marker = directory / "COMMIT.json"
         require(sha(marker) == COMMITS[arm], "Bad step receipt")
@@ -168,7 +170,7 @@ def masked(row, scores):
                 s,
                 arm=arm,
                 F=f,
-                step=1,
+                step=row.get("step", 1),
                 slot=row["slot"],
                 policy_keep=keep,
                 kl_keep=1,

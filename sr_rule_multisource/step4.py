@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib
 import math
 import sys
@@ -32,6 +33,7 @@ from .scoring import score
 ARMS = ("ONE", "BI")
 PILOT = Path("out")
 DEST = Path("step4")
+INITIAL = DEST / "initial"
 KIT = Path("kit").resolve()
 FROZEN = {
     "identity.json": "e2dd3da8d132037fa8cb5a9a538ea126469e0a10e2d88dbfe16c3b564441a9a0",
@@ -46,6 +48,25 @@ LEGACY = {
     "adapter/training.py": "aac309a9cb1f3eee8e6371e4b588cc54154f7d1088282b8861f48dcf01fde3c7",
 }
 RECIPE = dict(temperature=1.0, top_p=1.0, top_k=0, max_new_tokens=1536, do_sample=True)
+START_CODE = {
+    "pilot_run.py": "c8876d44368c02ebb42a550ba6860055c4c2174a0793e3d88dd4b98bed1bf3c7",
+    "policy_only.py": "a8b9be620761687371e60f13f62017cbba001ae471ba5b214e37eb0970dbe04e",
+    "scoring.py": "7a9051ec544e8b6d1c0c5763608072c7e1e55b9a6a5145c6ab163385276efcb2",
+    "backend.py": "a89b8de3a21ecd2da4d8f8ef9486ebf9c40355fd040ee3532b5457b07401913b",
+    "data.py": "ee1e98fdac086db9a69d3f909606bb4bbe45dbbb8200d88076361a2596b3053d",
+    "scorer.py": "e165c2bd55e606b09a79ab5641e93cb29b3f91ff44c1ca0fb2cfbe1ac35cd4d4",
+    "training.py": "36b92dab35dd7cb2c79f438bfae977a17ed9817ffa7cfbf33214faf5b4a70aca",
+    "training_backend.py": "043786ed5d3eba7d363f3b0b60a86dac5c74561c23b2e38a043095b0f94c3622",
+}
+PACKAGES = {
+    "torch": "2.13.0",
+    "transformers": "5.14.1",
+    "peft": "0.19.1",
+    "numpy": "2.5.2",
+    "Pillow": "12.3.0",
+    "accelerate": "1.14.0",
+}
+PILOT_RAW = "3a509b6e26490687051a0bf7fd72c49a566f83d9585844456950034da92a3e60"
 
 
 def plan(kit):
@@ -120,26 +141,44 @@ def a100_pair(legacy):
         storage.validate_gpu_pair = original
 
 
-def verify_inputs():
+def verify_inputs(local_start=False):
     pilot.verify_kit(KIT)
-    for name, digest in FROZEN.items():
-        require(sha(PILOT / name) == digest, f"Changed pilot {name}")
-    identity = load_json(PILOT / "identity.json")
-    for name, digest in identity["code"].items():
+    bundle, bindings, _, policies = pilot.assets(
+        Path("direct").resolve(), Path("model").resolve(), start_only=local_start
+    )
+    if local_start:
+        require(not PILOT.exists(), "Keep the pilot and independent START in separate roots")
+        identity = dict(
+            policies=policies,
+            code=START_CODE,
+            packages=PACKAGES,
+            kit_sha256=pilot.KIT_DIGEST,
+            snapshot=pilot.SNAPSHOT,
+            train_seed=pilot.SEED,
+            bindings_sha256=pilot.BINDINGS,
+            checkpoint=pilot.POLICY_FILES["START"],
+            commit=pilot.COMMITS["START"],
+            recipe=RECIPE,
+        )
+    else:
+        for name, digest in FROZEN.items():
+            require(sha(PILOT / name) == digest, f"Changed pilot {name}")
+        identity = load_json(PILOT / "identity.json")
+    require(set(identity["code"]) == set(START_CODE), "Changed dependency list")
+    for name, digest in START_CODE.items():
         path = Path(__file__).parent / name
         if not path.exists():
             path = Path("sr_rule_mechanism/runtime") / name
         require(sha(path) == digest, f"Changed pilot dependency {name}")
     for name, v in identity["packages"].items():
         require(version(name) == v, f"Changed {name} version")
-    bundle, bindings, _, policies = pilot.assets(Path("direct").resolve(), Path("model").resolve())
     require(identity["policies"] == policies, "Wrong pilot policies")
     legacy = bundle / "reference/cluster_sources/locked_dependencies/legacy_files"
     for name, digest in LEGACY.items():
         require(sha(legacy / name) == digest, f"Changed native training dependency {name}")
     registration = dict(
         schema="B3-ONE-BI-step4-v1",
-        pilot=FROZEN,
+        pilot={"local_start": pilot.object_sha(identity)} if local_start else FROZEN,
         legacy=LEGACY,
         code=sha(__file__),
         seed=pilot.SEED,
@@ -216,7 +255,26 @@ def score_batch(row, raw, arm, rec, code, matched=None):
 BUNDLE_PATH = Path("direct/sr_rule_mechanism_20261207/SR_RULE_MECHANISM_CODEX_20261207").resolve()
 
 
+def local_batch(groups, identity, registration, arm):
+    pairs = {(g["root_id"], g["authority"]): g for g in groups if g["variant"] == "D3"}
+    batches = []
+    for row in groups:
+        raw, rec = pilot.trajectory(INITIAL, "START", row["slot"], row, identity)
+        validate_batch(row, raw, registration["policies"]["START"], registration["reference"])
+        scores = score_batch(
+            row, raw, arm, rec, registration["code"], pairs.get((row["root_id"], row["authority"]))
+        )
+        batches.append((raw, scores, rec))
+    require(len(batches) == 16, "Incomplete START")
+    digest = hashlib.sha256("".join(b[2]["sha256"] for b in batches).encode()).hexdigest()
+    return batches, digest
+
+
 def first_batch(groups, identity, registration, arm):
+    if "local_start" in registration.get("pilot", {}):
+        batches, digest = local_batch(groups, identity, registration, arm)
+        require(registration["initial_raw"] == digest, "Different shared START")
+        return batches
     index = {
         r["key"]: r
         for r in load_json(PILOT / "trajectory_index.json")["records"]
@@ -434,7 +492,7 @@ def train(arm, registration, bundle, bindings, legacy, groups, first):
                 update_seconds=time.monotonic() - sampled,
                 reused_start=step == 1,
             )
-            source = PILOT if step == 1 else cache
+            source = (INITIAL if "initial_raw" in registration else PILOT) if step == 1 else cache
             stage = Path(tempfile.mkdtemp(prefix=".commit-", dir=root))
             write_json(
                 stage / "raw_index.json",
@@ -564,15 +622,47 @@ def collect(registration):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("verify", "train", "dev", "collect"))
+    parser.add_argument("action", choices=("verify", "start", "seal", "train", "dev", "collect"))
+    parser.add_argument("--local-start", action="store_true")
     parser.add_argument("--arm", choices=ARMS)
     parser.add_argument("--shard", type=int, choices=(0, 1))
     args = parser.parse_args()
     DEST.mkdir(exist_ok=True)
-    identity, bundle, bindings, legacy, reg = verify_inputs()
+    initial = INITIAL / "identity.json"
+    local = args.local_start or initial.exists()
+    identity, bundle, bindings, legacy, reg = verify_inputs(local)
     groups = plan(KIT)
     register = DEST / "registration.json"
-    if args.action == "verify":
+    if local:
+        if args.action == "verify" and not initial.exists():
+            require(not register.exists(), "Already registered")
+            INITIAL.mkdir(exist_ok=True)
+            write_json(initial, identity)
+        require(load_json(initial) == identity, "Changed independent START")
+        if args.action == "verify":
+            print("Verified inputs for independent START", flush=True)
+            return
+        if args.action == "start":
+            require(args.shard is not None and not register.exists(), "Bad START shard or sealed")
+            args.arm = "START"
+            states = {"START": bindings["starts"]["b0"]["checkpoint"]}
+            with (INITIAL / f".{args.shard}.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                pilot.worker(
+                    args, KIT, INITIAL, {"START": groups[1]}, bundle, bindings, states, identity
+                )
+            return
+        if args.action == "seal":
+            for shard in (0, 1):
+                require((INITIAL / f"START-{shard}.json").is_file(), "Missing START shard")
+            _, digest = local_batch(groups[1], identity, reg, "ONE")
+            print("Shared START", digest, "pilot raw match", digest == PILOT_RAW, flush=True)
+            reg["initial_raw"] = digest
+        else:
+            reg["initial_raw"] = load_json(register)["initial_raw"]
+    else:
+        require(args.action not in ("start", "seal"), "Local START was not requested")
+    if args.action in ("verify", "seal"):
         for arm in ARMS:
             batches = first_batch(groups[1], identity, reg, arm)
             print("Verified START", arm, len(batches), flush=True)

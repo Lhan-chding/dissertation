@@ -34,7 +34,7 @@ export PYTHONPATH="$ROOT/sr_f6_code_b7e7b06/src"
 
 导出器先核对固定的 COMMIT 及其记录的原始 state.pt 摘要，再对两份策略分别计算原生摘要。导出内容限于 FP32 策略和 reference 摘要。重新加载后逐项比较 496 个张量的名称、形状、类型和原始字节。两份 policy.pt 分别放入运行目录内相应的 step-000 和 step-024 子目录，与各自的 COMMIT.json 并列。父适配器保持原样。
 
-接收端先核对独立固定的文件 SHA-256，再检查原生策略摘要和 reference。加载到模型后、首条生成前再次比较全部参数字节。任何差异都会停止执行。精简文件只用于冻结推理，继续训练仍需原始完整检查点。
+接收端先核对独立固定的文件 SHA-256，再检查原生策略摘要和 reference。加载到模型后、首条生成前再次比较全部参数字节。任何差异都会停止执行。精简文件可用于冻结推理和从第 0 步重新初始化优化器的新分支。恢复已有训练仍需该分支的完整检查点。
 
 ## 执行与恢复
 
@@ -61,7 +61,7 @@ bash sr_rule_multisource/run.sh collect
 
 训练进程仅接受两张可双向互访的 A100 SXM4 80GB，在进程内将旧版 PRO 6000 型号检查替换为同等的 A100 配对检查。第 1 张卡执行 FP32 模型算术，第 2 张保存反向传播的中间张量。保留原生的 48 GiB 转存上限，并在 AdamW 更新前检查每条轨迹的转存记录、采样概率回算、KL 和梯度。每步 9 组有策略反馈，16 组均计入 KL，每条序列取 token 平均，固定分母 128。
 
-先执行 `bash sr_rule_multisource/step4.sh verify`。在外层确认配额、设置对应空闲设备的 `CUDA_VISIBLE_DEVICES` 后，分别对 ONE 和 BI 执行以下命令。训练需要双卡，每个 DEV 分片需要单卡。四个分片全部完成再做汇总。
+原机复用首批时，先执行 `bash sr_rule_multisource/step4.sh verify`。异机独立生成的流程见下节。两种流程都需要在外层确认配额、设置对应空闲设备的 `CUDA_VISIBLE_DEVICES` 后，分别对 ONE 和 BI 执行以下命令。训练需要双卡，每个 DEV 分片需要单卡。四个分片全部完成再做汇总。
 
 ```bash
 bash sr_rule_multisource/step4.sh train --arm ONE
@@ -75,3 +75,16 @@ bash sr_rule_multisource/step4.sh collect
 ```
 
 每次训练提交包括状态、原始轨迹索引、评分、转存记录、概率轨迹和更新诊断。用相同参数重启时按 COMMIT 链校验回执、恢复模型、优化器、调度器和 RNG。末步完整重载成功后写入 RESTORED.json。对只有 intent 的未决采样，先核对原记录再决定是否重取。汇总阶段逐条复评 DEV，验证方向覆盖、混奖、H 复评和同题得失，输出 STEP4_zh.md。到第 4 步结束，不读取 MAIN 或 probes 的模型结果。
+
+### 在另一台机器独立准备 START
+
+在没有 `out/` 的新目录中，按上文准备同一份 kit、运行依赖、基座、父适配器和 step-000 的 COMMIT 与 policy.pt。无需 step-024、原优化器或原机轨迹。先在 CPU 上验证输入，再在各自的单卡环境运行两个 START 分片，每个分片生成 8 组。两个进程结束后在 CPU 上执行 seal。若使用 CUDA 兼容库，仅在这些任务的进程环境中指定。
+
+```bash
+bash sr_rule_multisource/step4.sh verify --local-start
+bash sr_rule_multisource/step4.sh start --shard 0
+bash sr_rule_multisource/step4.sh start --shard 1
+bash sr_rule_multisource/step4.sh seal
+```
+
+分片只读取第 1 步的 16 个训练输入。按 slot 顺序拼接各原始文件的 SHA-256 十六进制字符串，再求 SHA-256。seal 将本机摘要写入注册文件，同时报告与原机首批是否逐字节相同。若跨机摘要不同，保留本机原始观测并明确披露，禁止重采挑选。ONE 与 BI 都必须通过本机同一摘要和逐条概率、种子、输入及策略校验，才能执行第 1 步。
