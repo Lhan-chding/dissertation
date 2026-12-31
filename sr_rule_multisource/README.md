@@ -54,3 +54,24 @@ bash sr_rule_multisource/run.sh collect
 恢复时用相同身份重启未完成的分片。每次生成前记录 intent，生成后校验 token、实际采样 logprob、输入摘要和完整批次，记录原始文件 SHA-256。只有 intent 且没有完成回执时暂停核查，避免重复生成。所有原始批次均存于 `out/raw/`。正式面板 MAIN 和 probes 不进入采样队列。
 
 收集阶段从相同的 128 条 START 轨迹分别计算 ONE 和 BI 的离线组内优势。日志有 256 条掩码记录。双源和三源读数、复评分歧、失败样例、计时、身份、相对索引与中文摘要打包至服务器的 `out/B3_V2_PILOT_RETURN.zip`。不自动回传归档。
+
+## ONE 和 BI 的第 4 步检查
+
+`step4.sh` 在原来的私有实验目录中运行，读取冻结的 `out/` 和 `kit/`，将新结果写到 `step4/`。此入口绑定第 0 步预实验的身份、逐批轨迹索引和两份离线掩码文件。每组实际使用相同的 16 组 START 轨迹作为第一次更新的输入。逐条核对输入、随机种子、实际采样概率、原生奖励及掩码优势。两组均重新初始化 AdamW，使用相同的历史 reference。第 2 至 4 步从各自最近一次提交的策略采样。
+
+训练进程仅接受两张可双向互访的 A100 SXM4 80GB，在进程内将旧版 PRO 6000 型号检查替换为同等的 A100 配对检查。第 1 张卡执行 FP32 模型算术，第 2 张保存反向传播的中间张量。保留原生的 48 GiB 转存上限，并在 AdamW 更新前检查每条轨迹的转存记录、采样概率回算、KL 和梯度。每步 9 组有策略反馈，16 组均计入 KL，每条序列取 token 平均，固定分母 128。
+
+先执行 `bash sr_rule_multisource/step4.sh verify`。在外层确认配额、设置对应空闲设备的 `CUDA_VISIBLE_DEVICES` 后，分别对 ONE 和 BI 执行以下命令。训练需要双卡，每个 DEV 分片需要单卡。四个分片全部完成再做汇总。
+
+```bash
+bash sr_rule_multisource/step4.sh train --arm ONE
+bash sr_rule_multisource/step4.sh train --arm BI
+for arm in ONE BI; do
+  for shard in 0 1; do
+    bash sr_rule_multisource/step4.sh dev --arm "$arm" --shard "$shard"
+  done
+done
+bash sr_rule_multisource/step4.sh collect
+```
+
+每次训练提交包括状态、原始轨迹索引、评分、转存记录、概率轨迹和更新诊断。用相同参数重启时按 COMMIT 链校验回执、恢复模型、优化器、调度器和 RNG。末步完整重载成功后写入 RESTORED.json。对只有 intent 的未决采样，先核对原记录再决定是否重取。汇总阶段逐条复评 DEV，验证方向覆盖、混奖、H 复评和同题得失，输出 STEP4_zh.md。到第 4 步结束，不读取 MAIN 或 probes 的模型结果。
