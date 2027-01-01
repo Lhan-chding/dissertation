@@ -25,3 +25,29 @@ test ! -e m50full/queue/main.log && (
 ```
 
 调度器等待四步队列 COMPLETE.json 和六份终态回执，再启动 6 个双卡续训作业、24 个单卡评测分片、3 次分组汇总和 1 次总汇总。仅在第一台机器调度，另一台不启动本实验。总上限 5 张 A100。状态位于 m50full/queue/status.json。每个阶段保留日志和回执，失败时阻止依赖作业，不自动重抽。机器重启或进程被终止需要现场核查。全部结束后检查 m50full/queue/COMPLETE.json、m50full/SUMMARY_zh.md、m50full/summary.json 及各组的 results.json 与 training.json。所有原始记录与权重留在生成主机。
+
+## 第 24 步之后的 256 道新题冻结评测
+
+2027 年 1 月 1 日，在已知 r1 的 32 题 DEV 结果、r2 正在训练、r3 尚未续训时锁定。该面板检验同一任务分布中的新题。固定同一个 b0 M50，三组训练种子，每组对比 ONE 和 BI 的第 24 步。独立的底题数为 256，三组共享题目，统计时不扩增样本量。主指标 Q3 要求同题三种授权、两种顺序的来源绑定全部正确，完整奖励单列。保留无效回答，按同题报告新增、丢失和两臂之差，三组差值等权平均。原 32 道 DEV 另表报告。没有模型分数参与选题。
+
+沿用原生成器和称呼。k 取 2 或 3，聚合取求和或均值，各组合 64 题。按题核对与 20 份既有材料的底题标识、PNG、两序列及 Beta 序列和随机种子。仅在结构歧义或碰撞时按确定顺序更换候选，本次剔除 0 题。256 张图复绘一致并逐柱检查 4096 根柱。独立解析两个报告、题面和图表，复算 1536 行的 4608 个来源答案。原评分器对 1536 份标准证书全部给奖，对 3072 份错源证书全部拒奖。检查只用 CPU，不涉及模型回答。行集摘要为 `26069ada6da332aa303d80117eea5c541ffcf587a9f0af73e13cf04f3caf06aa`。
+
+在原生成主机用上文的离线环境和完整训练环境，将新增模块放在 m50test256/src/sr_rule_multisource 下。在 PYTHONPATH 最前面依次加入 m50test256/src 和 m50full/recovery 的绝对路径，沿用已核对的 m50_queue。以下为首次准备命令，已启动的队列无需重复执行。
+
+```bash
+set -eu
+umask 077
+export CUDA_VISIBLE_DEVICES=""
+export PYTHONPATH="$PWD/m50test256/src:$PWD/m50full/recovery:$PYTHONPATH"
+env/bin/python -P -B -u -m sr_rule_multisource.m50_test_panel
+env/bin/python -P -B -u -m sr_rule_multisource.m50_test seal
+env/bin/python -P -B -m unittest sr_rule_multisource.test_m50_test{,_panel,_qa,_report}
+mkdir m50test256/queue
+nohup setsid -f env -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK \
+  env/bin/python -P -B -u -m sr_rule_multisource.m50_test supervise \
+  </dev/null >m50test256/queue/main.log 2>&1
+```
+
+m50test256/SEALED.json 绑定代码、题面、质检和温度 1.0 的原采样配置。监督进程每 30 秒检查 m50full 队列。全部 34 个任务成功、三组汇总和 6 个第 24 步重载回执核验一致后，生成 queue/READY.json。7 个状态各 1536 次独立单次推理，共 10752 次。同一底题和授权在两种顺序和所有模型间共用评测种子。每个状态分成 5 个分片，仅在本机运行，另一台保持无本实验作业。分配前两次检查空闲卡，并发至多 5 张 A100。仅在载入前发现卡被占且尚未开始抽样时重新排队。已写入抽样意图的任务禁止重抽。
+
+在 m50test256/queue 检查 supervisor.json、status.json、分片日志和 COMPLETE.json 或 FAILED.json。终态汇总在 m50test256/results.json 和 SUMMARY_zh.md。SSH 断开后独立运行，机器重启或监督进程被终止需检查回执。原始回答、图像和权重留在原机。
