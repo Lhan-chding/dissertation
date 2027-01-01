@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from dataclasses import dataclass
@@ -114,6 +115,70 @@ def eligible(job, done, running, failed):
     )
 
 
+def admission_failure(job):
+    """Only retry explicit GPU preflight failures with no work in this lane."""
+    if not job.cards or any((ROOT / p).exists() for p in job.outputs):
+        return False
+    log = STATE / f"{job.name}.log"
+    if not log.is_file():
+        return False
+    end = log.read_text(errors="replace").rstrip().splitlines()[-1:]
+    rep, arm = job.name.split("-")[:2]
+    if job.cards == 2:
+        return end == ["ValueError: GPU is no longer free"] and not any(
+            (ROOT / rep / arm).glob("*")
+        )
+    if end not in (["ValueError: Expected idle A100"], ["ValueError: Need idle A100"]):
+        return False
+    shard = int(job.args[-1])
+    folder = ROOT / rep / "eval"
+    return not (folder / "workers" / f"{arm}-{shard}").exists() and not any(
+        (folder / "raw" / arm / f"{i:03d}").exists() for i in range(shard, 192, 4)
+    )
+
+
+def archive(files):
+    dest = Path(tempfile.mkdtemp(prefix="incident-", dir=STATE))
+    for path in files:
+        if path.is_file():
+            path.rename(dest / path.name)
+    print(stamp(), "retained prior attempt", dest)
+
+
+def attempts(job):
+    return [STATE / (job.name + suffix) for suffix in (".started.json", ".failed.json", ".log")]
+
+
+def resume_plan(plan):
+    if not (STATE / "FAILED.json").is_file():
+        raise RuntimeError("No terminated campaign to recover")
+    saved = json.loads((STATE / "plan.json").read_text())
+    if saved["max_gpu"] != MAX_GPU or saved["jobs"] != json.loads(
+        json.dumps([vars(j) for j in plan])
+    ):
+        raise RuntimeError("Changed job plan")
+    done = set()
+    files = []
+    for job in plan:
+        ok = STATE / f"{job.name}.ok.json"
+        if ok.exists():
+            receipt = json.loads(ok.read_text())
+            if (
+                receipt["rc"] != 0
+                or receipt["outputs"] != list(job.outputs)
+                or not set(job.needs) <= done
+                or not all((ROOT / x).is_file() for x in job.outputs)
+            ):
+                raise RuntimeError(f"Inconsistent receipt for {job.name}")
+            done.add(job.name)
+        elif any(f.exists() for f in attempts(job)):
+            if not attempts(job)[1].is_file() or not admission_failure(job):
+                raise RuntimeError(f"Inspect incomplete work for {job.name}")
+            files.extend(attempts(job))
+    archive(files + [STATE / f"{name}.json" for name in ("FAILED", "status", "supervisor", "plan")])
+    return done
+
+
 def await_shared():
     for i in range(4):
         pid = int((ROOT / f"shared-{i}.pid").read_text())
@@ -163,14 +228,14 @@ def await_four(base=Path("m50repeat")):
     print(stamp(), "four-step campaign complete")
 
 
-def supervise(full=False):
+def supervise(full=False, completed=()):
     plan = list(jobs(full))
     save("plan", jobs=[vars(j) for j in plan], max_gpu=MAX_GPU)
     if full:
         await_four()
     else:
         await_shared()
-    done, running, failed = set(), {}, {}
+    done, running, failed = set(completed), {}, {}
     previous = set()
     errors = 0
     while True:
@@ -189,6 +254,10 @@ def supervise(full=False):
             else:
                 failed[j.name] = dict(rc=rc, missing=missing)
                 save(j.name + ".failed", pid=p.pid, rc=rc, missing=missing)
+                if rc == 1 and admission_failure(j):
+                    archive(attempts(j))
+                    del failed[j.name]
+                    previous.clear()
             print(stamp(), "finish", j.name, rc, missing)
         ready = [j for j in plan if eligible(j, done, running, failed)]
         if not running and not ready:
@@ -230,7 +299,7 @@ def supervise(full=False):
         time.sleep(8)
 
 
-def main(full=False):
+def main(full=False, resume=False):
     global ROOT, STATE
     if full:
         ROOT = Path("m50full")
@@ -241,17 +310,20 @@ def main(full=False):
     STATE.mkdir(exist_ok=True)
     with (STATE / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if (STATE / "COMPLETE.json").exists() or (STATE / "supervisor.json").exists():
+        if (STATE / "COMPLETE.json").exists() or (
+            not resume and (STATE / "supervisor.json").exists()
+        ):
             raise RuntimeError("Existing campaign, check receipts")
+        completed = resume_plan(list(jobs(full))) if resume else set()
         save("supervisor", pid=os.getpid(), sid=os.getsid(0), root=str(Path.cwd()))
         try:
-            supervise(full)
+            supervise(full, completed)
         except BaseException:
             save("FAILED", error=traceback.format_exc())
             raise
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in ([], ["--full"]):
-        raise SystemExit("Usage: m50_queue [--full]")
-    main(full=sys.argv[1:] == ["--full"])
+    if sys.argv[1:] not in ([], ["--full"], ["--resume"], ["--full", "--resume"]):
+        raise SystemExit("Usage: m50_queue [--full] [--resume]")
+    main(full="--full" in sys.argv, resume="--resume" in sys.argv)
